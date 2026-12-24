@@ -1,0 +1,257 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ADMIN_UID = "admin_001";
+const ADMIN_EMAIL = "admin.shubhyogassociates@gmail.com";
+const ALICE_UID = "emp_alice";
+const BOB_UID = "emp_bob";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function validUserPayload(uid, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    userId: uid,
+    employeeCode: "SA-1001",
+    fullName: "Alice Sharma",
+    email: "alice@shubhyog.com",
+    role: "EMPLOYEE",
+    department: "Architecture",
+    designation: "Site Engineer",
+    phone: "+91 9876543210",
+    address: "Pune, Maharashtra",
+    emergencyContact: "Ravi Sharma - 9876543211",
+    joinDate: "2026-01-15",
+    monthlySalary: 65000,
+    annualLeaveBalance: 18,
+    sickLeaveBalance: 12,
+    activeStatus: "ACTIVE",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validLeavePayload(uid, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    userId: uid,
+    employeeName: "Alice Sharma",
+    department: "Architecture",
+    leaveType: "ANNUAL",
+    startDate: "2026-12-28",
+    endDate: "2026-12-30",
+    daysCount: 3,
+    reason: "Family vacation",
+    status: "PENDING",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validPayslipPayload(userId, adminUid, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    userId,
+    employeeName: "Alice Sharma",
+    employeeCode: "SA-1001",
+    department: "Architecture",
+    designation: "Site Engineer",
+    periodMonth: "December 2026",
+    periodKey: "2026-12",
+    basicPay: 39000,
+    hra: 15600,
+    allowances: 10400,
+    deductions: 4500,
+    netPay: 60500,
+    daysPresent: 22,
+    daysAbsent: 0,
+    paymentStatus: "PAID",
+    issuedBy: adminUid,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) await testEnv.cleanup();
+});
+
+beforeEach(async () => {
+  if (testEnv) await testEnv.clearFirestore();
+});
+
+test("Unauthenticated users cannot read or write any HR collection", async () => {
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauth.collection("users").get());
+  await assertFails(unauth.collection("attendance").get());
+  await assertFails(unauth.collection("leave_requests").get());
+  await assertFails(unauth.collection("payslips").get());
+  await assertFails(unauth.collection("notifications").get());
+  await assertFails(unauth.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID)));
+});
+
+test("Employee cannot self-assign ADMIN role or spoof unverified admin email", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@shubhyog.com", email_verified: true }).firestore();
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID, { role: "ADMIN" })));
+
+  const spoofDb = testEnv.authenticatedContext("spoof_1", { email: ADMIN_EMAIL, email_verified: false }).firestore();
+  await assertFails(spoofDb.collection("users").doc("spoof_1").set(validUserPayload("spoof_1", { role: "ADMIN", email: ADMIN_EMAIL })));
+});
+
+test("Employee registration, profile contact edit, and PII isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID)));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).update({
+    phone: "+91 9000011111",
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+
+  // Employee cannot modify role, salary, or leave balances
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).update({
+    role: "ADMIN",
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).update({
+    monthlySalary: 999999,
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+
+  // Shadow field injection rejected
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).update({
+    isVerified: true,
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+
+  // Cross-user PII read and list denied
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").get());
+});
+
+test("Attendance clock-in, clock-out, query alignment, and cross-user denial", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+  const recId = `${ALICE_UID}_20261224`;
+
+  await assertSucceeds(aliceDb.collection("attendance").doc(recId).set({
+    userId: ALICE_UID,
+    employeeName: "Alice Sharma",
+    department: "Architecture",
+    dateKey: "2026-12-24",
+    status: "PRESENT",
+    workLocation: "HEAD_OFFICE",
+    clockInTime: now,
+    clockInDisplay: "09:10 AM",
+    hoursWorked: 0,
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  await assertSucceeds(aliceDb.collection("attendance").doc(recId).update({
+    clockOutTime: new Date(Date.now() - 1000),
+    clockOutDisplay: "06:15 PM",
+    hoursWorked: 9.08,
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+
+  await assertSucceeds(aliceDb.collection("attendance").where("userId", "==", ALICE_UID).get());
+  await assertFails(aliceDb.collection("attendance").get());
+  await assertFails(bobDb.collection("attendance").doc(recId).get());
+});
+
+test("Leave request workflow enforces employee PENDING->CANCELLED and admin APPROVED", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  await assertFails(aliceDb.collection("leave_requests").doc("lr_bad").set(validLeavePayload(ALICE_UID, { status: "APPROVED" })));
+  await assertSucceeds(aliceDb.collection("leave_requests").doc("lr_1").set(validLeavePayload(ALICE_UID)));
+
+  // Employee cannot approve their own leave
+  await assertFails(aliceDb.collection("leave_requests").doc("lr_1").update({
+    status: "APPROVED",
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+
+  // Admin can approve with comment
+  await assertSucceeds(adminDb.collection("leave_requests").doc("lr_1").update({
+    status: "APPROVED",
+    managerComment: "Enjoy your break!",
+    reviewedBy: ADMIN_UID,
+    reviewedByName: "Shubhyog Admin",
+    reviewedAt: new Date(Date.now() - 1000),
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+
+  // Employee cannot cancel an already APPROVED request (terminal state lock)
+  await assertFails(aliceDb.collection("leave_requests").doc("lr_1").update({
+    status: "CANCELLED",
+    updatedAt: new Date(Date.now() - 500),
+  }));
+});
+
+test("Payslips are strictly Admin-write and Employee read-only own", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  await assertFails(aliceDb.collection("payslips").doc("ps_1").set(validPayslipPayload(ALICE_UID, ALICE_UID)));
+  await assertSucceeds(adminDb.collection("payslips").doc("ps_1").set(validPayslipPayload(ALICE_UID, ADMIN_UID)));
+
+  await assertSucceeds(aliceDb.collection("payslips").doc("ps_1").get());
+  await assertSucceeds(aliceDb.collection("payslips").where("userId", "==", ALICE_UID).get());
+  await assertFails(bobDb.collection("payslips").doc("ps_1").get());
+  await assertFails(aliceDb.collection("payslips").doc("ps_1").update({ netPay: 999999, updatedAt: new Date(Date.now() - 1000) }));
+});
+
+test("Notifications allow scoped reads and readState-only updates", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(aliceDb.collection("notifications").doc("n_1").set({
+    recipientUid: "ADMIN_GROUP",
+    targetRole: "ADMIN",
+    senderName: "Alice Sharma",
+    title: "New Leave Request",
+    message: "Alice requested 3 days annual leave.",
+    category: "LEAVE",
+    readState: "UNREAD",
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  await assertSucceeds(adminDb.collection("notifications").where("targetRole", "==", "ADMIN").get());
+  await assertSucceeds(adminDb.collection("notifications").doc("n_1").update({
+    readState: "READ",
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+  await assertFails(adminDb.collection("notifications").doc("n_1").update({
+    message: "Tampered",
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+});

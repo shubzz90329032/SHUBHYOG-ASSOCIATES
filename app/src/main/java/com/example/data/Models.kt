@@ -1,0 +1,238 @@
+package com.example.data
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.Exclude
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+enum class UserRole(val label: String) {
+    ADMIN("HR Admin"),
+    EMPLOYEE("Employee");
+
+    companion object {
+        fun safeParse(raw: String?): UserRole =
+            entries.firstOrNull { it.name == raw } ?: EMPLOYEE
+    }
+}
+
+enum class AttendanceStatus(val label: String) {
+    PRESENT("Present"),
+    LATE("Late"),
+    HALF_DAY("Half Day"),
+    ABSENT("Absent");
+
+    companion object {
+        fun safeParse(raw: String?): AttendanceStatus =
+            entries.firstOrNull { it.name == raw } ?: PRESENT
+    }
+}
+
+enum class WorkLocation(val label: String) {
+    HEAD_OFFICE("Head Office"),
+    SITE_VISIT("Site Visit"),
+    REMOTE("Remote");
+
+    companion object {
+        fun safeParse(raw: String?): WorkLocation =
+            entries.firstOrNull { it.name == raw } ?: HEAD_OFFICE
+    }
+}
+
+enum class LeaveType(val label: String) {
+    ANNUAL("Annual Leave"),
+    CASUAL("Casual Leave"),
+    SICK("Sick Leave"),
+    UNPAID("Unpaid Leave");
+
+    companion object {
+        fun safeParse(raw: String?): LeaveType =
+            entries.firstOrNull { it.name == raw } ?: CASUAL
+    }
+}
+
+enum class LeaveStatus(val label: String) {
+    PENDING("Pending"),
+    APPROVED("Approved"),
+    REJECTED("Rejected"),
+    CANCELLED("Cancelled");
+
+    companion object {
+        fun safeParse(raw: String?): LeaveStatus =
+            entries.firstOrNull { it.name == raw } ?: PENDING
+    }
+}
+
+enum class PaymentStatus(val label: String) {
+    PAID("Paid"),
+    PROCESSING("Processing");
+
+    companion object {
+        fun safeParse(raw: String?): PaymentStatus =
+            entries.firstOrNull { it.name == raw } ?: PAID
+    }
+}
+
+enum class NotificationCategory(val label: String) {
+    LEAVE("Time Off"),
+    PAYSLIP("Payroll"),
+    ATTENDANCE("Attendance"),
+    SYSTEM("System");
+
+    companion object {
+        fun safeParse(raw: String?): NotificationCategory =
+            entries.firstOrNull { it.name == raw } ?: SYSTEM
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val employeeCode: String = "",
+    val fullName: String = "",
+    val email: String = "",
+    val role: String = "EMPLOYEE",
+    val department: String = "General",
+    val designation: String = "Associate",
+    val phone: String = "",
+    val address: String = "",
+    val emergencyContact: String = "",
+    val joinDate: String = "",
+    val monthlySalary: Double = 0.0,
+    val annualLeaveBalance: Long = 18L,
+    val sickLeaveBalance: Long = 12L,
+    val activeStatus: String = "ACTIVE",
+    val photoUrl: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val parsedRole: UserRole get() = UserRole.safeParse(role)
+
+    @get:Exclude
+    val hasAdminAccess: Boolean get() = parsedRole == UserRole.ADMIN
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AttendanceRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val employeeName: String = "",
+    val department: String = "",
+    val dateKey: String = "",
+    val status: String = "PRESENT",
+    val workLocation: String = "HEAD_OFFICE",
+    val clockInTime: Timestamp? = null,
+    val clockOutTime: Timestamp? = null,
+    val clockInDisplay: String = "",
+    val clockOutDisplay: String? = null,
+    val hoursWorked: Double = 0.0,
+    val note: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val parsedStatus: AttendanceStatus get() = AttendanceStatus.safeParse(status)
+
+    @get:Exclude
+    val parsedLocation: WorkLocation get() = WorkLocation.safeParse(workLocation)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class LeaveRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val employeeName: String = "",
+    val department: String = "",
+    val leaveType: String = "CASUAL",
+    val startDate: String = "",
+    val endDate: String = "",
+    val daysCount: Long = 1L,
+    val reason: String = "",
+    val status: String = "PENDING",
+    val managerComment: String? = null,
+    val reviewedBy: String? = null,
+    val reviewedByName: String? = null,
+    val reviewedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val parsedType: LeaveType get() = LeaveType.safeParse(leaveType)
+
+    @get:Exclude
+    val parsedStatus: LeaveStatus get() = LeaveStatus.safeParse(status)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Payslip(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val employeeName: String = "",
+    val employeeCode: String = "",
+    val department: String = "",
+    val designation: String = "",
+    val periodMonth: String = "",
+    val periodKey: String = "",
+    val basicPay: Double = 0.0,
+    val hra: Double = 0.0,
+    val allowances: Double = 0.0,
+    val deductions: Double = 0.0,
+    val netPay: Double = 0.0,
+    val daysPresent: Long = 0L,
+    val daysAbsent: Long = 0L,
+    val paymentStatus: String = "PAID",
+    val notes: String? = null,
+    val issuedBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val parsedPaymentStatus: PaymentStatus get() = PaymentStatus.safeParse(paymentStatus)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AppNotification(
+    @DocumentId val id: String = "",
+    val recipientUid: String = "",
+    val targetRole: String = "USER",
+    val senderName: String = "",
+    val title: String = "",
+    val message: String = "",
+    val category: String = "SYSTEM",
+    val readState: String = "UNREAD",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val parsedCategory: NotificationCategory get() = NotificationCategory.safeParse(category)
+
+    @get:Exclude
+    val unread: Boolean get() = readState == "UNREAD"
+}
+
+data class SyncSnapshotInfo(
+    val hasPendingWrites: Boolean = false,
+    val fromCache: Boolean = false
+)
+
+object CompanyConstants {
+    const val BOOTSTRAPPED_ADMIN_EMAIL = "admin.shubhyogassociates@gmail.com"
+    const val ADMIN_GROUP_RECIPIENT = "ADMIN_GROUP"
+    val DEPARTMENTS = listOf(
+        "Management",
+        "Architecture",
+        "Site Engineering",
+        "Sales & Advisory",
+        "Legal & Compliance",
+        "Finance & Payroll",
+        "Operations"
+    )
+}

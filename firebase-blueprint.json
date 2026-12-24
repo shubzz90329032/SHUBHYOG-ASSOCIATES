@@ -1,0 +1,156 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted marker document granting HR Admin privileges to a Firebase UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the administrator." },
+        "grantedBy": { "type": "string", "description": "UID of the admin who granted access." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "grantedBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Employee or Admin profile, role metadata, leave balances, and personal details.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Immutable Firebase Auth UID matching document ID." },
+        "employeeCode": { "type": "string", "description": "Company employee badge code (e.g., SA-1001)." },
+        "fullName": { "type": "string", "description": "Employee full name." },
+        "email": { "type": "string", "description": "Employee verified work email." },
+        "role": { "type": "string", "enum": ["ADMIN", "EMPLOYEE"], "description": "RBAC role." },
+        "department": { "type": "string", "description": "Department or real estate division." },
+        "designation": { "type": "string", "description": "Job title." },
+        "phone": { "type": "string", "description": "Phone number." },
+        "address": { "type": "string", "description": "Residential address." },
+        "emergencyContact": { "type": "string", "description": "Emergency contact name and phone." },
+        "joinDate": { "type": "string", "description": "Date of joining in YYYY-MM-DD format." },
+        "monthlySalary": { "type": "number", "description": "Gross monthly base salary." },
+        "annualLeaveBalance": { "type": "integer", "description": "Remaining annual leave days." },
+        "sickLeaveBalance": { "type": "integer", "description": "Remaining sick leave days." },
+        "activeStatus": { "type": "string", "enum": ["ACTIVE", "INACTIVE"], "description": "Employment status." },
+        "photoUrl": { "type": "string", "description": "Optional Google profile photo URL." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "employeeCode", "fullName", "email", "role", "department", "designation", "phone", "address", "emergencyContact", "joinDate", "monthlySalary", "annualLeaveBalance", "sickLeaveBalance", "activeStatus", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily employee clock-in and clock-out log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "employeeName": { "type": "string", "description": "Denormalized display name." },
+        "department": { "type": "string", "description": "Denormalized department." },
+        "dateKey": { "type": "string", "description": "Calendar day key YYYY-MM-DD." },
+        "status": { "type": "string", "enum": ["PRESENT", "LATE", "HALF_DAY", "ABSENT"], "description": "Attendance classification." },
+        "workLocation": { "type": "string", "enum": ["HEAD_OFFICE", "SITE_VISIT", "REMOTE"], "description": "Work mode / site location." },
+        "clockInTime": { "type": "string", "format": "date-time", "description": "Clock-in timestamp via FieldValue.serverTimestamp()." },
+        "clockOutTime": { "type": "string", "format": "date-time", "description": "Optional clock-out timestamp via FieldValue.serverTimestamp()." },
+        "clockInDisplay": { "type": "string", "description": "Formatted clock-in time string (e.g., 09:15 AM)." },
+        "clockOutDisplay": { "type": "string", "description": "Optional formatted clock-out time string." },
+        "hoursWorked": { "type": "number", "description": "Calculated shift duration in hours." },
+        "note": { "type": "string", "description": "Optional check-in or site note." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "employeeName", "department", "dateKey", "status", "workLocation", "clockInTime", "clockInDisplay", "hoursWorked", "createdAt", "updatedAt"]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Employee time-off request with manager approval workflow.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Requester Firebase Auth UID." },
+        "employeeName": { "type": "string", "description": "Requester display name." },
+        "department": { "type": "string", "description": "Requester department." },
+        "leaveType": { "type": "string", "enum": ["CASUAL", "SICK", "ANNUAL", "UNPAID"], "description": "Category of time off." },
+        "startDate": { "type": "string", "description": "Start date YYYY-MM-DD." },
+        "endDate": { "type": "string", "description": "End date YYYY-MM-DD." },
+        "daysCount": { "type": "integer", "description": "Number of requested days." },
+        "reason": { "type": "string", "description": "Employee explanation." },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "CANCELLED"], "description": "Workflow state." },
+        "managerComment": { "type": "string", "description": "Optional admin decision comment." },
+        "reviewedBy": { "type": "string", "description": "Optional reviewer UID." },
+        "reviewedByName": { "type": "string", "description": "Optional reviewer display name." },
+        "reviewedAt": { "type": "string", "format": "date-time", "description": "Optional review server timestamp." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "employeeName", "department", "leaveType", "startDate", "endDate", "daysCount", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "Payslip": {
+      "title": "Payslip",
+      "description": "Monthly salary slip published by HR Admin for employee download.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Recipient employee Firebase Auth UID." },
+        "employeeName": { "type": "string", "description": "Employee full name." },
+        "employeeCode": { "type": "string", "description": "Company employee badge code." },
+        "department": { "type": "string", "description": "Department." },
+        "designation": { "type": "string", "description": "Role/designation." },
+        "periodMonth": { "type": "string", "description": "Human-readable pay month (e.g., December 2026)." },
+        "periodKey": { "type": "string", "description": "Sortable period key YYYY-MM." },
+        "basicPay": { "type": "number", "description": "Basic salary component." },
+        "hra": { "type": "number", "description": "House Rent Allowance." },
+        "allowances": { "type": "number", "description": "Site/travel/special allowances." },
+        "deductions": { "type": "number", "description": "PF/tax/leave deductions." },
+        "netPay": { "type": "number", "description": "Total net payable amount." },
+        "daysPresent": { "type": "integer", "description": "Working days present." },
+        "daysAbsent": { "type": "integer", "description": "Unpaid absent days." },
+        "paymentStatus": { "type": "string", "enum": ["PAID", "PROCESSING"], "description": "Disbursement status." },
+        "notes": { "type": "string", "description": "Optional payroll remarks." },
+        "issuedBy": { "type": "string", "description": "Admin UID who issued this payslip." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "employeeName", "employeeCode", "department", "designation", "periodMonth", "periodKey", "basicPay", "hra", "allowances", "deductions", "netPay", "daysPresent", "daysAbsent", "paymentStatus", "issuedBy", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Real-time notification for leave workflows, attendance alerts, and payslips.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string", "description": "Specific target UID, or 'ADMIN_GROUP' when targetRole is ADMIN." },
+        "targetRole": { "type": "string", "enum": ["USER", "ADMIN"], "description": "Delivery target scope." },
+        "senderName": { "type": "string", "description": "Display name of triggering user." },
+        "title": { "type": "string", "description": "Notification title." },
+        "message": { "type": "string", "description": "Notification body." },
+        "category": { "type": "string", "enum": ["LEAVE", "PAYSLIP", "ATTENDANCE", "SYSTEM"], "description": "Notification category." },
+        "readState": { "type": "string", "enum": ["UNREAD", "READ"], "description": "Read status." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["recipientUid", "targetRole", "senderName", "title", "message", "category", "readState", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Trusted admin role registry."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles and RBAC metadata with PII isolated to owner and admins."
+    },
+    "/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Daily employee clock-in and clock-out logs."
+    },
+    "/leave_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/LeaveRequest" },
+      "description": "Employee time-off requests and manager approval records."
+    },
+    "/payslips/{payslipId}": {
+      "schema": { "$ref": "#/entities/Payslip" },
+      "description": "Monthly salary slips issued by HR Admin."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Real-time notifications for users and admins."
+    }
+  }
+}

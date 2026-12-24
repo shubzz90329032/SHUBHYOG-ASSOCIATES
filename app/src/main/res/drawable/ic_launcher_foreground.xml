@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle ivory circular badge border -->
+    <path
+        android:pathData="M54,23 A31,31 0 1,1 53.99,23 Z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#4DC58B55"
+        android:fillColor="#00000000" />
+
+    <!-- Bold architectural S stroke in warm ivory-silver -->
+    <path
+        android:pathData="M54,32 C46,28 35,31 34,39 C33,46 42,49 49,53 C46,55 43,58 41,61 C36,64 33,69 36,75 C32,73 29,67 31,61 C32,57 35,55 38,53 C32,49 28,44 29,37 C30,27 42,23 53,28 C57,30 59,33 59,36 C57,34 56,33 54,32 Z"
+        android:fillColor="#F5F2EB" />
+
+    <!-- Architectural A peak pillar in bronze gold gradient -->
+    <path android:pathData="M61,32 L77,73 L70,73 L59,41 L51,51 L49,49 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="58"
+                android:startY="32"
+                android:endX="74"
+                android:endY="73"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#ECC599" />
+                <item android:offset="0.55" android:color="#C58B55" />
+                <item android:offset="1.0" android:color="#9C6435" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Roof chevron in warm bronze -->
+    <path android:pathData="M53,51 L68,72 L64,71 L53,56 L42,72 L37,72 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="37"
+                android:startY="72"
+                android:endX="58"
+                android:endY="51"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#9C6435" />
+                <item android:offset="0.5" android:color="#DFB282" />
+                <item android:offset="1.0" android:color="#B77B45" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Four architectural window panes -->
+    <path
+        android:pathData="M49.5,61 h3 v3 h-3 z M53.8,61 h3 v3 h-3 z M49.5,65.3 h3 v3 h-3 z M53.8,65.3 h3 v3 h-3 z"
+        android:fillColor="#DFB282" />
+</vector>

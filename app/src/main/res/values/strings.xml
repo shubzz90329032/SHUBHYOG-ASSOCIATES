@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">Shubhyog HR</string>
+    <string name="company_name">Shubhyog Associates</string>
+    <string name="company_tagline">Real Estate Development</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="auth_subtitle">Secure Workforce Attendance, Time Off &amp; Payroll Portal</string>
+    <string name="auth_footer_note">Role-based access • Real-time cloud &amp; offline sync</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_attendance">Attendance</string>
+    <string name="nav_leaves">Time Off</string>
+    <string name="nav_payslips">Payslips</string>
+    <string name="nav_profile">Profile</string>
+    <string name="nav_analytics">Analytics</string>
+    <string name="nav_approvals">Approvals</string>
+    <string name="nav_team">Team</string>
+    <string name="nav_my_work">My Work</string>
+    <string name="clock_in">Clock In</string>
+    <string name="clock_out">Clock Out</string>
+    <string name="notifications_title">Notifications</string>
+    <string name="mark_all_read">Mark all read</string>
+    <string name="sync_status_synced">Cloud Synced</string>
+    <string name="sync_status_syncing">Syncing…</string>
+    <string name="sync_status_offline">Offline • Saved</string>
+    <string name="privacy_policy_title">Privacy Policy</string>
+    <string name="privacy_and_account_title">Privacy &amp; Account</string>
+    <string name="request_account_deletion">Request Account &amp; Data Deletion</string>
+    <string name="contact_hr_support">Contact HR &amp; Privacy Support</string>
+    <string name="privacy_contact_email">admin.shubhyogassociates@gmail.com</string>
+    <string name="privacy_last_updated">Effective Date: December 2026</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "Shubhyog HR",
+  "description": "Attendance tracking, time-off approvals, payslips, and HR analytics for Shubhyog Associates Real Estate Development.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
