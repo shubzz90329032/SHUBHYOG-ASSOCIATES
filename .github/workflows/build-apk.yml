@@ -29,10 +29,13 @@ jobs:
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ ! -d "$SDK_DIR" ]; then
             echo "::error::Android SDK directory not found at $SDK_DIR"
+            echo "### Android SDK Error" >> "$GITHUB_STEP_SUMMARY"
+            echo "Android SDK directory not found at \`$SDK_DIR\`." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "sdk.dir=$SDK_DIR" > local.properties
 
           SDKMANAGER="$(command -v sdkmanager || find "$SDK_DIR" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
           if [ -n "$SDKMANAGER" ]; then
@@ -44,10 +47,15 @@ jobs:
             "$SDKMANAGER" --sdk_root="$SDK_DIR" --channel=2 --install "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || true
           fi
 
-          echo "Installed platforms:"
-          ls -1 "$SDK_DIR/platforms" || true
-          echo "Installed build-tools:"
-          ls -1 "$SDK_DIR/build-tools" || true
+          {
+            echo "### Runner Environment"
+            echo "- **SDK Dir:** \`$SDK_DIR\`"
+            echo "- **google-services.json present:** \`$(test -f app/google-services.json && echo yes || echo no)\`"
+            echo "- **debug.keystore.base64 present:** \`$(test -f debug.keystore.base64 && echo yes || echo no)\`"
+            echo "- **gradle-wrapper.jar present:** \`$(test -f gradle/wrapper/gradle-wrapper.jar && echo yes || echo no)\`"
+            echo "- **Platforms:** \`$(ls -1 "$SDK_DIR/platforms" 2>/dev/null | tr '\n' ' ')\`"
+            echo "- **Build-Tools:** \`$(ls -1 "$SDK_DIR/build-tools" 2>/dev/null | tr '\n' ' ')\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -74,12 +82,29 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          set +e
           if [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x gradlew
-            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-build.log
+            STATUS=${PIPESTATUS[0]}
           else
-            echo "gradle-wrapper.jar missing; invoking Gradle 9.3.1 directly"
-            gradle :app:assembleDebug --no-daemon --stacktrace
+            gradle :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-build.log
+            STATUS=${PIPESTATUS[0]}
+          fi
+          set -e
+
+          if [ "$STATUS" -ne 0 ]; then
+            ERR_SUMMARY="$(grep -A 12 "What went wrong:" /tmp/gradle-build.log | head -n 15 | tr '\n' ' ' || true)"
+            if [ -n "$ERR_SUMMARY" ]; then
+              echo "::error::Gradle failed: $ERR_SUMMARY"
+            fi
+            {
+              echo "### Gradle Build Failure Log"
+              echo '```text'
+              grep -n -E "(FAILURE:|What went wrong:|> |Exception|ERROR:|e: )" /tmp/gradle-build.log | tail -n 60 || tail -n 60 /tmp/gradle-build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$STATUS"
           fi
 
       - name: Upload Shubhyog HR APK
