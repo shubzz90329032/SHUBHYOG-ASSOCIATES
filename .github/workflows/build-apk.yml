@@ -24,7 +24,7 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Configure pre-installed Android SDK
+      - name: Configure Android SDK (API 37.0)
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ ! -d "$SDK_DIR" ]; then
@@ -39,13 +39,20 @@ jobs:
             echo "Using sdkmanager at: $SDKMANAGER"
             echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
             yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" --sdk_root="$SDK_DIR" --install "platform-tools" "platforms;android-37" || true
-          else
-            echo "sdkmanager not found; relying on pre-installed SDK packages and Gradle auto-download"
+            "$SDKMANAGER" --sdk_root="$SDK_DIR" --install "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || \
+            "$SDKMANAGER" --sdk_root="$SDK_DIR" --channel=1 --install "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || \
+            "$SDKMANAGER" --sdk_root="$SDK_DIR" --channel=2 --install "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || true
           fi
+
+          echo "Installed platforms:"
+          ls -1 "$SDK_DIR/platforms" || true
+          echo "Installed build-tools:"
+          ls -1 "$SDK_DIR/build-tools" || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
 
       - name: Restore debug keystore
         run: |
@@ -65,11 +72,15 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+        run: |
+          if [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          else
+            echo "gradle-wrapper.jar missing; invoking Gradle 9.3.1 directly"
+            gradle :app:assembleDebug --no-daemon --stacktrace
+          fi
 
       - name: Upload Shubhyog HR APK
         uses: actions/upload-artifact@v4
