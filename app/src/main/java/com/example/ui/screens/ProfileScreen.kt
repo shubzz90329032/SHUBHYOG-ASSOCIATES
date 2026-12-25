@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Policy
+import androidx.compose.material.icons.outlined.SupervisorAccount
 import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -218,7 +219,17 @@ fun ProfileScreen(
                     ProfileDetailRow(Icons.Outlined.Badge, "Employee Code", profile.employeeCode)
                     ProfileDetailRow(Icons.Outlined.Business, "Department", profile.department)
                     ProfileDetailRow(Icons.Outlined.WorkOutline, "Designation", profile.designation)
+                    ProfileDetailRow(
+                        Icons.Outlined.SupervisorAccount,
+                        "Reporting Manager",
+                        profile.reportingManagerName?.takeIf { it.isNotBlank() } ?: "HR Admin (Default)"
+                    )
                     ProfileDetailRow(Icons.Outlined.CalendarToday, "Joining Date", profile.joinDate.ifBlank { "—" })
+                    ProfileDetailRow(
+                        Icons.Outlined.CalendarToday,
+                        "Working Hours & Off",
+                        "${CompanyConstants.SHIFT_HOURS_LABEL} • Off: ${CompanyConstants.WEEKLY_OFF_LABEL}"
+                    )
                     ProfileDetailRow(
                         Icons.Outlined.CalendarToday,
                         "Leave Balances",

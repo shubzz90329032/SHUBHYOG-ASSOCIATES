@@ -2,6 +2,10 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.util.calculateHoursBetweenTimes
+import com.example.util.isWithinOfficialHours
+import com.example.util.parseDisplayTimeToDate
+import com.example.util.todayDateKey
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -25,6 +29,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -205,10 +210,104 @@ class ShubhyogRepository(
         }
     }
 
+    private fun buildPreRegisteredUserId(email: String): String {
+        val normalized = email.trim().lowercase(Locale.ROOT)
+        val digest = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }.take(20)
+        return "pre_$hex"
+    }
+
+    suspend fun adminCreateEmployee(
+        fullName: String,
+        email: String,
+        employeeCode: String,
+        role: UserRole,
+        department: String,
+        designation: String,
+        phone: String,
+        address: String,
+        emergencyContact: String,
+        joinDate: String,
+        monthlySalary: Double,
+        annualLeaveBalance: Long,
+        sickLeaveBalance: Long,
+        activeStatus: String,
+        reportingManagerId: String? = null,
+        reportingManagerName: String? = null
+    ): Result<Unit> {
+        val normalizedEmail = email.trim().lowercase(Locale.ROOT)
+        val preId = buildPreRegisteredUserId(normalizedEmail)
+        val path = "users/$preId"
+        return try {
+            requireUserId()
+            val cleanName = fullName.trim()
+            require(cleanName.length in 1..100) { "Full name is required (max 100 characters)." }
+            require(normalizedEmail.length in 3..150 && normalizedEmail.contains("@")) {
+                "Enter a valid email address."
+            }
+            val cleanCode = employeeCode.trim().uppercase(Locale.ROOT)
+            require(cleanCode.length in 2..32) { "Employee code must be at least 2 characters." }
+            require(department.trim().length in 1..80) { "Department is required." }
+            require(designation.trim().length in 1..80) { "Designation is required." }
+            require(monthlySalary in 0.0..100_000_000.0) { "Invalid monthly salary amount." }
+
+            val docRef = db.collection("users").document(preId)
+            val alreadyExists = try {
+                docRef.get().await().exists()
+            } catch (_: Exception) {
+                false
+            }
+            if (alreadyExists) {
+                return Result.failure(IllegalStateException("An employee with email $normalizedEmail already exists in your roster."))
+            }
+
+            val cleanJoinDate = joinDate.trim().takeIf { it.length in 4..20 }
+                ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val cleanMgrId = reportingManagerId?.trim()?.takeIf { it.isNotEmpty() && it != preId }?.take(128)
+            val cleanMgrName = if (cleanMgrId != null) {
+                reportingManagerName?.trim()?.takeIf { it.isNotEmpty() }?.take(100)
+            } else null
+
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to preId,
+                "employeeCode" to cleanCode,
+                "fullName" to cleanName,
+                "email" to normalizedEmail,
+                "role" to role.name,
+                "department" to department.trim().take(80),
+                "designation" to designation.trim().take(80),
+                "phone" to phone.trim().take(30),
+                "address" to address.trim().take(300),
+                "emergencyContact" to emergencyContact.trim().take(120),
+                "joinDate" to cleanJoinDate,
+                "monthlySalary" to monthlySalary,
+                "annualLeaveBalance" to annualLeaveBalance.coerceIn(0L, 365L),
+                "sickLeaveBalance" to sickLeaveBalance.coerceIn(0L, 365L),
+                "activeStatus" to if (activeStatus == "INACTIVE") "INACTIVE" else "ACTIVE",
+                "reportingManagerId" to cleanMgrId,
+                "reportingManagerName" to cleanMgrName,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun adminUpdateEmployee(
         targetUserId: String,
         targetEmail: String,
         previousRole: UserRole,
+        fullName: String,
+        phone: String,
+        address: String,
+        emergencyContact: String,
+        joinDate: String,
         role: UserRole,
         department: String,
         designation: String,
@@ -216,23 +315,39 @@ class ShubhyogRepository(
         monthlySalary: Double,
         annualLeaveBalance: Long,
         sickLeaveBalance: Long,
-        activeStatus: String
+        activeStatus: String,
+        reportingManagerId: String? = null,
+        reportingManagerName: String? = null
     ): Result<Unit> {
         val path = "users/$targetUserId"
         return try {
             val adminUid = requireUserId()
+            val cleanName = fullName.trim()
+            require(cleanName.length in 1..100) { "Full name is required." }
             require(department.trim().length in 1..80) { "Department is required." }
             require(designation.trim().length in 1..80) { "Designation is required." }
             require(employeeCode.trim().length in 2..32) { "Employee code must be at least 2 characters." }
             require(monthlySalary in 0.0..100_000_000.0) { "Invalid monthly salary amount." }
 
+            val isPreAdded = targetUserId.startsWith("pre_")
             val isTargetBootstrapped = targetEmail.equals(
                 CompanyConstants.BOOTSTRAPPED_ADMIN_EMAIL,
                 ignoreCase = true
             )
             val safeRole = if (targetUserId == adminUid || isTargetBootstrapped) UserRole.ADMIN else role
+            val cleanJoinDate = joinDate.trim().takeIf { it.length in 4..20 }
+                ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val cleanMgrId = reportingManagerId?.trim()?.takeIf { it.isNotEmpty() && it != targetUserId }?.take(128)
+            val cleanMgrName = if (cleanMgrId != null) {
+                reportingManagerName?.trim()?.takeIf { it.isNotEmpty() }?.take(100)
+            } else null
 
-            val updates = mapOf(
+            val updates = mutableMapOf<String, Any>(
+                "fullName" to cleanName,
+                "phone" to phone.trim().take(30),
+                "address" to address.trim().take(300),
+                "emergencyContact" to emergencyContact.trim().take(120),
+                "joinDate" to cleanJoinDate,
                 "role" to safeRole.name,
                 "department" to department.trim(),
                 "designation" to designation.trim(),
@@ -241,14 +356,16 @@ class ShubhyogRepository(
                 "annualLeaveBalance" to annualLeaveBalance.coerceIn(0L, 365L),
                 "sickLeaveBalance" to sickLeaveBalance.coerceIn(0L, 365L),
                 "activeStatus" to if (activeStatus == "INACTIVE") "INACTIVE" else "ACTIVE",
+                "reportingManagerId" to (cleanMgrId ?: FieldValue.delete()),
+                "reportingManagerName" to (cleanMgrName ?: FieldValue.delete()),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
 
             val batch = db.batch()
             batch.update(db.collection("users").document(targetUserId), updates)
 
-            // Keep /admins/{uid} RBAC registry strictly in sync with /users/{uid}.role
-            if (safeRole != previousRole && targetUserId != adminUid && !isTargetBootstrapped) {
+            // Keep /admins/{uid} RBAC registry strictly in sync with /users/{uid}.role for real signed-in users
+            if (!isPreAdded && safeRole != previousRole && targetUserId != adminUid && !isTargetBootstrapped) {
                 val adminRef = db.collection("admins").document(targetUserId)
                 if (safeRole == UserRole.ADMIN) {
                     val existsAlready = try {
@@ -271,6 +388,115 @@ class ShubhyogRepository(
                 }
             }
 
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeletePreAddedEmployee(targetUserId: String): Result<Unit> {
+        val path = "users/$targetUserId"
+        return try {
+            val adminUid = requireUserId()
+            require(targetUserId.startsWith("pre_") && targetUserId != adminUid) {
+                "Only pre-added employee records can be removed here."
+            }
+            db.collection("users").document(targetUserId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminLinkPreAddedToSignedInUser(
+        preAdded: UserProfile,
+        realUser: UserProfile,
+        subordinates: List<UserProfile> = emptyList()
+    ): Result<Unit> {
+        val path = "users/${realUser.userId}"
+        return try {
+            val adminUid = requireUserId()
+            require(preAdded.isPreRegistered && !realUser.isPreRegistered) {
+                "Invalid employee records for linking."
+            }
+            val isRealBootstrapped = realUser.email.equals(
+                CompanyConstants.BOOTSTRAPPED_ADMIN_EMAIL,
+                ignoreCase = true
+            )
+            val targetRole = if (realUser.userId == adminUid || isRealBootstrapped) {
+                UserRole.ADMIN
+            } else {
+                preAdded.parsedRole
+            }
+
+            val mergedName = preAdded.fullName.ifBlank { realUser.fullName }
+            val mergedMgrId = preAdded.reportingManagerId?.takeIf { it.isNotBlank() && it != realUser.userId }
+                ?: realUser.reportingManagerId?.takeIf { it.isNotBlank() && it != realUser.userId }
+            val mergedMgrName = if (mergedMgrId != null) {
+                preAdded.reportingManagerName?.takeIf { it.isNotBlank() }
+                    ?: realUser.reportingManagerName?.takeIf { it.isNotBlank() }
+            } else null
+
+            val batch = db.batch()
+            val updatePayload = mutableMapOf<String, Any>(
+                "employeeCode" to preAdded.employeeCode.ifBlank { realUser.employeeCode },
+                "fullName" to mergedName,
+                "role" to targetRole.name,
+                "department" to preAdded.department.ifBlank { realUser.department },
+                "designation" to preAdded.designation.ifBlank { realUser.designation },
+                "phone" to preAdded.phone.ifBlank { realUser.phone },
+                "address" to preAdded.address.ifBlank { realUser.address },
+                "emergencyContact" to preAdded.emergencyContact.ifBlank { realUser.emergencyContact },
+                "joinDate" to preAdded.joinDate.ifBlank { realUser.joinDate },
+                "monthlySalary" to preAdded.monthlySalary,
+                "annualLeaveBalance" to preAdded.annualLeaveBalance.coerceIn(0L, 365L),
+                "sickLeaveBalance" to preAdded.sickLeaveBalance.coerceIn(0L, 365L),
+                "activeStatus" to if (preAdded.activeStatus == "INACTIVE") "INACTIVE" else "ACTIVE",
+                "reportingManagerId" to (mergedMgrId ?: FieldValue.delete()),
+                "reportingManagerName" to (mergedMgrName ?: FieldValue.delete()),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            batch.update(db.collection("users").document(realUser.userId), updatePayload)
+
+            // Re-point any employees who reported to the pre-added record onto the real signed-in UID
+            subordinates.filter { it.userId != realUser.userId && it.reportingManagerId == preAdded.userId }.forEach { sub ->
+                batch.update(
+                    db.collection("users").document(sub.userId),
+                    mapOf(
+                        "reportingManagerId" to realUser.userId,
+                        "reportingManagerName" to mergedName.take(100),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            if (targetRole == UserRole.ADMIN && realUser.parsedRole != UserRole.ADMIN && realUser.userId != adminUid) {
+                val adminRef = db.collection("admins").document(realUser.userId)
+                val existsAlready = try {
+                    adminRef.get().await().exists()
+                } catch (_: Exception) {
+                    false
+                }
+                if (!existsAlready) {
+                    batch.set(
+                        adminRef,
+                        mapOf(
+                            "userId" to realUser.userId,
+                            "grantedBy" to adminUid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+
+            batch.delete(db.collection("users").document(preAdded.userId))
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -327,10 +553,23 @@ class ShubhyogRepository(
             val uid = requireUserId()
             check(uid == profile.userId) { "Session mismatch." }
 
-            val cal = Calendar.getInstance()
+            val now = Date()
+            if (!isWithinOfficialHours(now)) {
+                return Result.failure(
+                    IllegalStateException(
+                        "Login is only allowed during official hours (${CompanyConstants.SHIFT_HOURS_LABEL}). " +
+                            "If you missed login, please submit a Regularisation request."
+                    )
+                )
+            }
+
+            val cal = Calendar.getInstance().apply { time = now }
             val hour = cal.get(Calendar.HOUR_OF_DAY)
             val minute = cal.get(Calendar.MINUTE)
-            val status = if (hour > 9 || (hour == 9 && minute > 30)) "LATE" else "PRESENT"
+            val status = if (
+                hour > CompanyConstants.SHIFT_START_HOUR ||
+                (hour == CompanyConstants.SHIFT_START_HOUR && minute > CompanyConstants.SHIFT_START_MINUTE)
+            ) "LATE" else "PRESENT"
 
             val payload = mutableMapOf<String, Any?>(
                 "userId" to uid,
@@ -383,6 +622,292 @@ class ShubhyogRepository(
             ).filterValues { it != null }
 
             db.collection("attendance").document(recordId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- ATTENDANCE REGULARISATION ---
+
+    fun observeMyRegularisationRequests(userId: String): Flow<List<RegularisationRequest>> = flow {
+        val path = "regularisation_requests"
+        emitAll(
+            db.collection("regularisation_requests")
+                .whereEqualTo("userId", userId)
+                .snapshots()
+                .map { snapshot ->
+                    updateSyncMetadata(snapshot.metadata.hasPendingWrites(), snapshot.metadata.isFromCache)
+                    snapshot.toObjects(RegularisationRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(userId, OperationType.LIST, path)
+        )
+    }
+
+    fun observeManagedRegularisationRequests(managerUid: String): Flow<List<RegularisationRequest>> = flow {
+        val path = "regularisation_requests"
+        emitAll(
+            db.collection("regularisation_requests")
+                .whereEqualTo("reportingManagerId", managerUid)
+                .snapshots()
+                .map { snapshot ->
+                    updateSyncMetadata(snapshot.metadata.hasPendingWrites(), snapshot.metadata.isFromCache)
+                    snapshot.toObjects(RegularisationRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(managerUid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeAllRegularisationRequests(adminUid: String): Flow<List<RegularisationRequest>> = flow {
+        val path = "regularisation_requests"
+        emitAll(
+            db.collection("regularisation_requests")
+                .snapshots()
+                .map { snapshot ->
+                    updateSyncMetadata(snapshot.metadata.hasPendingWrites(), snapshot.metadata.isFromCache)
+                    snapshot.toObjects(RegularisationRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(adminUid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun submitRegularisationRequest(
+        profile: UserProfile,
+        dateKey: String,
+        requestedClockIn: String,
+        requestedClockOut: String?,
+        workLocation: WorkLocation,
+        reason: String
+    ): Result<Unit> {
+        val path = "regularisation_requests"
+        return try {
+            val uid = requireUserId()
+            check(uid == profile.userId) { "Session mismatch." }
+            require(dateKey.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) { "Invalid date format." }
+            require(dateKey <= todayDateKey()) { "Cannot regularise a future date." }
+            val cleanIn = requestedClockIn.trim().take(30)
+            require(cleanIn.isNotEmpty() && parseDisplayTimeToDate(dateKey, cleanIn) != null) {
+                "Enter a valid login time (e.g., 10:00 AM)."
+            }
+            val cleanOut = requestedClockOut?.trim()?.takeIf { it.isNotEmpty() }?.take(30)
+            if (cleanOut != null) {
+                require(parseDisplayTimeToDate(dateKey, cleanOut) != null) {
+                    "Enter a valid logout time (e.g., 07:00 PM)."
+                }
+                val hoursCheck = calculateHoursBetweenTimes(dateKey, cleanIn, cleanOut)
+                require(hoursCheck > 0.0) { "Logout time must be after login time." }
+            }
+            val cleanReason = reason.trim()
+            require(cleanReason.length in 2..500) { "Please provide a brief reason (2–500 characters)." }
+
+            val mgrId = profile.reportingManagerId?.trim()?.takeIf { it.isNotEmpty() && it != uid }?.take(128)
+            val mgrName = if (mgrId != null) profile.reportingManagerName?.trim()?.takeIf { it.isNotEmpty() }?.take(100) else null
+
+            val batch = db.batch()
+            val reqRef = db.collection("regularisation_requests").document()
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "employeeName" to profile.fullName.ifBlank { "Team Member" }.take(100),
+                "department" to profile.department.ifBlank { "Operations" }.take(80),
+                "dateKey" to dateKey,
+                "requestedClockIn" to cleanIn,
+                "requestedClockOut" to cleanOut,
+                "workLocation" to workLocation.name,
+                "reason" to cleanReason,
+                "reportingManagerId" to mgrId,
+                "reportingManagerName" to mgrName,
+                "status" to "PENDING",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            batch.set(reqRef, payload)
+
+            // Always notify HR Admin queue
+            val adminNotifRef = db.collection("notifications").document()
+            val timeSummary = if (cleanOut != null) "$cleanIn – $cleanOut" else cleanIn
+            batch.set(
+                adminNotifRef,
+                mapOf(
+                    "recipientUid" to CompanyConstants.ADMIN_GROUP_RECIPIENT,
+                    "targetRole" to "ADMIN",
+                    "senderName" to profile.fullName.ifBlank { "Employee" }.take(100),
+                    "title" to "Attendance Regularisation Request",
+                    "message" to "${profile.fullName} requested regularisation for $dateKey ($timeSummary).".take(500),
+                    "category" to "ATTENDANCE",
+                    "readState" to "UNREAD",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            // Also notify assigned real Reporting Manager directly
+            if (mgrId != null && !mgrId.startsWith("pre_")) {
+                val mgrNotifRef = db.collection("notifications").document()
+                batch.set(
+                    mgrNotifRef,
+                    mapOf(
+                        "recipientUid" to mgrId,
+                        "targetRole" to "USER",
+                        "senderName" to profile.fullName.ifBlank { "Employee" }.take(100),
+                        "title" to "Regularisation Pending Your Approval",
+                        "message" to "${profile.fullName} requested attendance regularisation for $dateKey ($timeSummary).".take(500),
+                        "category" to "ATTENDANCE",
+                        "readState" to "UNREAD",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelRegularisationRequest(requestId: String): Result<Unit> {
+        val path = "regularisation_requests/$requestId"
+        return try {
+            requireUserId()
+            require(requestId.isNotBlank()) { "Invalid request ID." }
+            db.collection("regularisation_requests").document(requestId).update(
+                mapOf(
+                    "status" to "CANCELLED",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reviewRegularisationRequest(
+        request: RegularisationRequest,
+        decision: RegularisationStatus,
+        comment: String,
+        reviewerProfile: UserProfile
+    ): Result<Unit> {
+        val path = "regularisation_requests/${request.id}"
+        return try {
+            val reviewerUid = requireUserId()
+            require(decision == RegularisationStatus.APPROVED || decision == RegularisationStatus.REJECTED) {
+                "Decision must be Approved or Rejected."
+            }
+            val cleanComment = comment.trim().take(500)
+            val reviewerName = reviewerProfile.fullName.ifBlank { "Reporting Manager" }.take(100)
+            val statusWord = if (decision == RegularisationStatus.APPROVED) "Approved" else "Declined"
+            val commentSuffix = if (cleanComment.isNotEmpty()) " — \"${cleanComment.take(120)}\"" else ""
+
+            suspend fun commitReview(createAttendanceDoc: Boolean) {
+                val batch = db.batch()
+                val reqRef = db.collection("regularisation_requests").document(request.id)
+                val reqUpdates = mutableMapOf<String, Any?>(
+                    "status" to decision.name,
+                    "managerComment" to cleanComment.takeIf { it.isNotEmpty() },
+                    "reviewedBy" to reviewerUid,
+                    "reviewedByName" to reviewerName,
+                    "reviewedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                batch.update(reqRef, reqUpdates)
+
+                if (decision == RegularisationStatus.APPROVED) {
+                    val recordId = "${request.userId}_${request.dateKey.replace("-", "")}"
+                    val attRef = db.collection("attendance").document(recordId)
+                    val safeNowMs = System.currentTimeMillis() - 60_000L
+                    val parsedIn = parseDisplayTimeToDate(request.dateKey, request.requestedClockIn)
+                    val clockInValue: Any = if (parsedIn != null && parsedIn.time <= safeNowMs) {
+                        Timestamp(parsedIn)
+                    } else {
+                        FieldValue.serverTimestamp()
+                    }
+                    val cleanOut = request.requestedClockOut?.trim()?.takeIf { it.isNotEmpty() }
+                    val parsedOut = if (cleanOut != null) parseDisplayTimeToDate(request.dateKey, cleanOut) else null
+                    val clockOutValue: Any? = if (cleanOut != null) {
+                        if (parsedOut != null && parsedOut.time <= safeNowMs) Timestamp(parsedOut) else FieldValue.serverTimestamp()
+                    } else null
+                    val hoursWorked = calculateHoursBetweenTimes(request.dateKey, request.requestedClockIn, cleanOut)
+                    val regNote = "Regularised: ${request.reason.take(160)} (Approved by $reviewerName)".take(300)
+
+                    if (createAttendanceDoc) {
+                        val attCreatePayload = mutableMapOf<String, Any?>(
+                            "userId" to request.userId,
+                            "employeeName" to request.employeeName.ifBlank { "Team Member" }.take(100),
+                            "department" to request.department.ifBlank { "Operations" }.take(80),
+                            "dateKey" to request.dateKey,
+                            "status" to "PRESENT",
+                            "workLocation" to request.workLocation,
+                            "clockInTime" to clockInValue,
+                            "clockInDisplay" to request.requestedClockIn.take(30),
+                            "clockOutTime" to clockOutValue,
+                            "clockOutDisplay" to cleanOut?.take(30),
+                            "hoursWorked" to hoursWorked,
+                            "note" to regNote,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ).filterValues { it != null }
+                        batch.set(attRef, attCreatePayload)
+                    } else {
+                        val attUpdatePayload = mutableMapOf<String, Any?>(
+                            "status" to "PRESENT",
+                            "workLocation" to request.workLocation,
+                            "clockInTime" to clockInValue,
+                            "clockInDisplay" to request.requestedClockIn.take(30),
+                            "clockOutTime" to clockOutValue,
+                            "clockOutDisplay" to cleanOut?.take(30),
+                            "hoursWorked" to hoursWorked,
+                            "note" to regNote,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ).filterValues { it != null }
+                        batch.update(attRef, attUpdatePayload)
+                    }
+                }
+
+                val notifRef = db.collection("notifications").document()
+                batch.set(
+                    notifRef,
+                    mapOf(
+                        "recipientUid" to request.userId,
+                        "targetRole" to "USER",
+                        "senderName" to reviewerName,
+                        "title" to "Regularisation $statusWord • ${request.dateKey}",
+                        "message" to "Your attendance regularisation for ${request.dateKey} was $statusWord$commentSuffix".take(500),
+                        "category" to "ATTENDANCE",
+                        "readState" to "UNREAD",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.commit().await()
+            }
+
+            if (decision == RegularisationStatus.APPROVED) {
+                try {
+                    commitReview(createAttendanceDoc = false)
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                        commitReview(createAttendanceDoc = true)
+                    } else {
+                        throw e
+                    }
+                }
+            } else {
+                commitReview(createAttendanceDoc = false)
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

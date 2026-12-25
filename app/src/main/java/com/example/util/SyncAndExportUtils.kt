@@ -19,6 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import com.example.R
 import com.example.data.AttendanceRecord
+import com.example.data.CompanyConstants
 import com.example.data.LeaveRequest
 import com.example.data.Payslip
 import com.example.data.UserProfile
@@ -29,6 +30,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -108,6 +110,89 @@ fun daysBetweenInclusive(startDate: String, endDate: String): Long {
     } catch (_: Exception) {
         1L
     }
+}
+
+fun isMondayWeeklyOff(date: Date = Date()): Boolean {
+    val cal = Calendar.getInstance()
+    cal.time = date
+    return cal.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY
+}
+
+fun workingDaysBetweenInclusive(startDate: String, endDate: String): Long {
+    return try {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val s = sdf.parse(startDate) ?: return 1L
+        val e = sdf.parse(endDate) ?: return 1L
+        if (e.before(s)) return 0L
+        val cal = Calendar.getInstance()
+        cal.time = s
+        var workingDays = 0L
+        var safety = 0
+        while (!cal.time.after(e) && safety < 366) {
+            if (cal.get(Calendar.DAY_OF_WEEK) != Calendar.MONDAY) {
+                workingDays++
+            }
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+            safety++
+        }
+        workingDays
+    } catch (_: Exception) {
+        1L
+    }
+}
+
+fun isWithinOfficialHours(date: Date = Date()): Boolean {
+    val cal = Calendar.getInstance()
+    cal.time = date
+    val minutesOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    val startMinutes = CompanyConstants.SHIFT_START_HOUR * 60 + CompanyConstants.SHIFT_START_MINUTE
+    val endMinutes = CompanyConstants.SHIFT_END_HOUR * 60 + CompanyConstants.SHIFT_END_MINUTE
+    return minutesOfDay in startMinutes..endMinutes
+}
+
+fun officialHoursStatusMessage(date: Date = Date()): String {
+    val cal = Calendar.getInstance()
+    cal.time = date
+    val minutesOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    val startMinutes = CompanyConstants.SHIFT_START_HOUR * 60 + CompanyConstants.SHIFT_START_MINUTE
+    val endMinutes = CompanyConstants.SHIFT_END_HOUR * 60 + CompanyConstants.SHIFT_END_MINUTE
+    return when {
+        minutesOfDay < startMinutes ->
+            "Login opens at 10:00 AM (Official hours: ${CompanyConstants.SHIFT_HOURS_LABEL})."
+        minutesOfDay > endMinutes ->
+            "Official hours (${CompanyConstants.SHIFT_HOURS_LABEL}) have ended. Submit a Regularisation request if you missed login."
+        else ->
+            "Within official login hours (${CompanyConstants.SHIFT_HOURS_LABEL})."
+    }
+}
+
+fun parseDisplayTimeToDate(dateKey: String, displayTime: String): Date? {
+    val cleanTime = displayTime.trim().uppercase(Locale.US)
+    if (cleanTime.isEmpty() || !dateKey.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) return null
+    val patterns = listOf("yyyy-MM-dd hh:mm a", "yyyy-MM-dd h:mm a", "yyyy-MM-dd HH:mm")
+    for (pattern in patterns) {
+        try {
+            val fmt = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+            val parsed = fmt.parse("$dateKey $cleanTime")
+            if (parsed != null) return parsed
+        } catch (_: Exception) {
+        }
+    }
+    return null
+}
+
+fun calculateHoursBetweenTimes(
+    dateKey: String,
+    clockInDisplay: String,
+    clockOutDisplay: String?
+): Double {
+    if (clockOutDisplay.isNullOrBlank()) return 0.0
+    val inDate = parseDisplayTimeToDate(dateKey, clockInDisplay) ?: return 0.0
+    val outDate = parseDisplayTimeToDate(dateKey, clockOutDisplay) ?: return 0.0
+    val diffMs = outDate.time - inDate.time
+    if (diffMs <= 0L) return 0.0
+    val hours = (diffMs / 3_600_000.0).coerceIn(0.0, 24.0)
+    return Math.round(hours * 100.0) / 100.0
 }
 
 fun exportAndSharePayslipPdf(context: Context, payslip: Payslip): Result<Unit> {

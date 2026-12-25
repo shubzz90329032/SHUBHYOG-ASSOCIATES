@@ -76,10 +76,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AttendanceRecord
 import com.example.data.AttendanceStatus
+import com.example.data.CompanyConstants
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
 import com.example.data.LeaveType
 import com.example.data.Payslip
+import com.example.data.RegularisationRequest
+import com.example.data.RegularisationStatus
 import com.example.data.UserProfile
 import com.example.data.WorkLocation
 import com.example.ui.components.EmptyStatePanel
@@ -92,12 +95,18 @@ import com.example.ui.theme.BronzePrimary
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavyElevated
 import com.example.ui.theme.StatusEmerald
-import com.example.util.daysBetweenInclusive
+import com.example.util.isMondayWeeklyOff
+import com.example.util.isWithinOfficialHours
+import com.example.util.officialHoursStatusMessage
+import com.example.util.workingDaysBetweenInclusive
 import com.example.util.exportAndSharePayslipPdf
 import com.example.util.formatCurrency
 import com.example.util.formatHours
 import com.example.util.todayDateKey
 import kotlinx.coroutines.delay
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.runtime.mutableIntStateOf
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -115,6 +124,7 @@ fun EmployeeHomeScreen(
     onOpenLeaves: () -> Unit,
     onOpenPayslips: () -> Unit,
     onOpenAttendance: () -> Unit,
+    onRequestRegularisation: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val todayKey = todayDateKey()
@@ -170,6 +180,9 @@ fun EmployeeHomeScreen(
         item {
             val isClockedIn = todayRecord != null && todayRecord.clockOutTime == null
             val shiftCompleted = todayRecord != null && todayRecord.clockOutTime != null
+            val isWeeklyOffToday = remember(liveDate) { isMondayWeeklyOff() }
+            val withinOfficialHours = remember(liveClock) { isWithinOfficialHours() }
+            val hoursHint = remember(liveClock) { officialHoursStatusMessage() }
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -204,18 +217,40 @@ fun EmployeeHomeScreen(
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold
                                 )
+                                Text(
+                                    text = "Shift: ${CompanyConstants.SHIFT_HOURS_LABEL} • Off: ${CompanyConstants.WEEKLY_OFF_LABEL}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.72f)
+                                )
                             }
                             StatusChip(
                                 text = when {
                                     isClockedIn -> "CLOCKED IN"
                                     shiftCompleted -> "SHIFT DONE"
+                                    isWeeklyOffToday -> "WEEKLY OFF"
                                     else -> "NOT STARTED"
                                 },
                                 tone = when {
                                     isClockedIn -> StatusTone.EMERALD
                                     shiftCompleted -> StatusTone.BRONZE
+                                    isWeeklyOffToday -> StatusTone.BRONZE
                                     else -> StatusTone.SLATE
                                 }
+                            )
+                        }
+
+                        if (isWeeklyOffToday && !isClockedIn && !shiftCompleted) {
+                            Text(
+                                text = "Monday is the official weekly off. Clock in only if you are on scheduled duty.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = BronzeLight
+                            )
+                        }
+                        if (!isClockedIn && !shiftCompleted && !withinOfficialHours) {
+                            Text(
+                                text = hoursHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFFFD6A5)
                             )
                         }
 
@@ -303,13 +338,14 @@ fun EmployeeHomeScreen(
                         }
 
                         if (!shiftCompleted) {
+                            val clockActionAllowed = isClockedIn || withinOfficialHours
                             Button(
                                 onClick = {
                                     noteText = todayRecord?.note.orEmpty()
                                     pendingClockAction = if (isClockedIn) "OUT" else "IN"
                                     showNoteDialog = true
                                 },
-                                enabled = !isBusy,
+                                enabled = !isBusy && clockActionAllowed,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(52.dp)
@@ -317,7 +353,9 @@ fun EmployeeHomeScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (isClockedIn) Color(0xFFE07A5F) else BronzePrimary,
-                                    contentColor = Color.White
+                                    contentColor = Color.White,
+                                    disabledContainerColor = Color.White.copy(alpha = 0.16f),
+                                    disabledContentColor = Color.White.copy(alpha = 0.6f)
                                 )
                             ) {
                                 Icon(
@@ -327,10 +365,32 @@ fun EmployeeHomeScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (isClockedIn) "Mark Logout (Clock Out)" else "Mark Login (Clock In)",
+                                    text = when {
+                                        isClockedIn -> "Mark Logout (Clock Out)"
+                                        withinOfficialHours -> "Mark Login (Clock In)"
+                                        else -> "Login Closed (${CompanyConstants.SHIFT_HOURS_LABEL})"
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold
                                 )
+                            }
+                            if (!isClockedIn && !withinOfficialHours) {
+                                OutlinedButton(
+                                    onClick = { onRequestRegularisation(todayKey) },
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("home_request_regularisation_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, BronzeLight)
+                                ) {
+                                    Text(
+                                        text = "Missed Login? Request Regularisation",
+                                        color = BronzeLight,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         } else {
                             Text(
@@ -397,23 +457,32 @@ fun EmployeeHomeScreen(
         item {
             SectionHeader(title = "Quick Access")
             Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onOpenLeaves,
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    shape = RoundedCornerShape(12.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Request Leave", maxLines = 1)
+                    OutlinedButton(
+                        onClick = onOpenLeaves,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Request Leave", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenPayslips,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Payslips (${payslips.size})", maxLines = 1)
+                    }
                 }
                 OutlinedButton(
-                    onClick = onOpenPayslips,
-                    modifier = Modifier.weight(1f).height(48.dp),
+                    onClick = { onRequestRegularisation(todayKey) },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Payslips (${payslips.size})", maxLines = 1)
+                    Text("Request Attendance Regularisation", maxLines = 1)
                 }
             }
         }
@@ -493,55 +562,193 @@ fun EmployeeHomeScreen(
 fun AttendanceRecordsScreen(
     records: List<AttendanceRecord>,
     showEmployeeName: Boolean = false,
+    myRegularisations: List<RegularisationRequest> = emptyList(),
+    managedRegularisations: List<RegularisationRequest> = emptyList(),
+    showRegularisationTabs: Boolean = false,
+    isBusy: Boolean = false,
+    onRequestRegularisation: (String) -> Unit = {},
+    onCancelRegularisation: (String) -> Unit = {},
+    onReviewRegularisation: (RegularisationRequest, RegularisationStatus, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var filterStatus by remember { mutableStateOf<AttendanceStatus?>(null) }
+    var selectedSubTab by remember { mutableIntStateOf(0) }
+    var activeRegReview by remember { mutableStateOf<Pair<RegularisationRequest, RegularisationStatus>?>(null) }
+
     val filtered = remember(records, filterStatus) {
         if (filterStatus == null) records else records.filter { it.parsedStatus == filterStatus }
     }
+    val hasManagedTab = showRegularisationTabs && managedRegularisations.isNotEmpty()
+    val pendingManagedCount = managedRegularisations.count { it.parsedStatus == RegularisationStatus.PENDING }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            SectionHeader(
-                title = "Attendance Records",
-                subtitle = "${records.size} total shift logs synced"
-            )
-        }
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    FilterChip(
-                        selected = filterStatus == null,
-                        onClick = { filterStatus = null },
-                        label = { Text("All (${records.size})") }
-                    )
-                }
-                items(AttendanceStatus.entries) { status ->
-                    FilterChip(
-                        selected = filterStatus == status,
-                        onClick = { filterStatus = if (filterStatus == status) null else status },
-                        label = { Text(status.label) }
-                    )
-                }
-            }
-        }
-        if (filtered.isEmpty()) {
-            item {
-                EmptyStatePanel(
-                    icon = Icons.Outlined.Schedule,
-                    title = "No matching records",
-                    message = "Your daily login and logout timestamps appear here in real time."
+    Column(modifier = modifier.fillMaxSize()) {
+        if (showRegularisationTabs) {
+            SecondaryTabRow(selectedTabIndex = selectedSubTab.coerceIn(0, if (hasManagedTab) 2 else 1)) {
+                Tab(
+                    selected = selectedSubTab == 0,
+                    onClick = { selectedSubTab = 0 },
+                    text = { Text("Logs (${records.size})") }
                 )
-            }
-        } else {
-            items(filtered, key = { it.id.ifBlank { "${it.userId}_${it.dateKey}" } }) { rec ->
-                AttendanceRecordCard(rec, showEmployeeName = showEmployeeName)
+                Tab(
+                    selected = selectedSubTab == 1,
+                    onClick = { selectedSubTab = 1 },
+                    text = { Text("Regularise (${myRegularisations.size})") }
+                )
+                if (hasManagedTab) {
+                    Tab(
+                        selected = selectedSubTab == 2,
+                        onClick = { selectedSubTab = 2 },
+                        text = {
+                            Text(
+                                if (pendingManagedCount > 0) "Team ($pendingManagedCount)" else "Team"
+                            )
+                        }
+                    )
+                }
             }
         }
+
+        when {
+            showRegularisationTabs && selectedSubTab == 1 -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        Button(
+                            onClick = { onRequestRegularisation(todayDateKey()) },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("attendance_request_regularisation_button"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Request Regularisation")
+                        }
+                    }
+                    if (myRegularisations.isEmpty()) {
+                        item {
+                            EmptyStatePanel(
+                                icon = Icons.Outlined.Schedule,
+                                title = "No regularisation requests",
+                                message = "Missed logging in during official hours (${CompanyConstants.SHIFT_HOURS_LABEL})? Submit a request for your reporting manager to approve."
+                            )
+                        }
+                    } else {
+                        items(myRegularisations, key = { it.id.ifBlank { it.dateKey + it.requestedClockIn } }) { req ->
+                            RegularisationRequestCard(
+                                request = req,
+                                canCancel = req.parsedStatus == RegularisationStatus.PENDING && req.id.isNotBlank(),
+                                onCancel = { onCancelRegularisation(req.id) }
+                            )
+                        }
+                    }
+                }
+            }
+            showRegularisationTabs && hasManagedTab && selectedSubTab == 2 -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        SectionHeader(
+                            title = "Team Regularisation Approvals",
+                            subtitle = "$pendingManagedCount pending your review"
+                        )
+                    }
+                    items(managedRegularisations, key = { it.id.ifBlank { it.userId + it.dateKey } }) { req ->
+                        RegularisationRequestCard(
+                            request = req,
+                            showEmployeeName = true,
+                            reviewerActions = {
+                                if (req.parsedStatus == RegularisationStatus.PENDING) {
+                                    RegularisationApproveDeclineRow(
+                                        isBusy = isBusy,
+                                        onDecline = { activeRegReview = req to RegularisationStatus.REJECTED },
+                                        onApprove = { activeRegReview = req to RegularisationStatus.APPROVED }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        SectionHeader(
+                            title = "Attendance Records",
+                            subtitle = "${records.size} total shift logs synced"
+                        )
+                    }
+                    if (showRegularisationTabs) {
+                        item {
+                            OutlinedButton(
+                                onClick = { onRequestRegularisation(todayDateKey()) },
+                                enabled = !isBusy,
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Missed Login? Request Regularisation")
+                            }
+                        }
+                    }
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = filterStatus == null,
+                                    onClick = { filterStatus = null },
+                                    label = { Text("All (${records.size})") }
+                                )
+                            }
+                            items(AttendanceStatus.entries) { status ->
+                                FilterChip(
+                                    selected = filterStatus == status,
+                                    onClick = { filterStatus = if (filterStatus == status) null else status },
+                                    label = { Text(status.label) }
+                                )
+                            }
+                        }
+                    }
+                    if (filtered.isEmpty()) {
+                        item {
+                            EmptyStatePanel(
+                                icon = Icons.Outlined.Schedule,
+                                title = "No matching records",
+                                message = "Your daily login and logout timestamps appear here in real time."
+                            )
+                        }
+                    } else {
+                        items(filtered, key = { it.id.ifBlank { "${it.userId}_${it.dateKey}" } }) { rec ->
+                            AttendanceRecordCard(rec, showEmployeeName = showEmployeeName)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    activeRegReview?.let { (req, decision) ->
+        RegularisationReviewDialog(
+            request = req,
+            decision = decision,
+            isBusy = isBusy,
+            onDismiss = { activeRegReview = null },
+            onConfirm = { comment ->
+                activeRegReview = null
+                onReviewRegularisation(req, decision, comment)
+            }
+        )
     }
 }
 
@@ -831,7 +1038,7 @@ private fun LeaveRequestFormSheet(
     var pickingEnd by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
-    val daysCount = remember(startDate, endDate) { daysBetweenInclusive(startDate, endDate) }
+    val daysCount = remember(startDate, endDate) { workingDaysBetweenInclusive(startDate, endDate) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -876,7 +1083,11 @@ private fun LeaveRequestFormSheet(
             }
 
             Text(
-                text = "Duration: $daysCount day${if (daysCount > 1) "s" else ""}",
+                text = if (daysCount == 0L) {
+                    "Selected date(s) fall on Monday (Weekly Off) — no leave needed."
+                } else {
+                    "Duration: $daysCount working day${if (daysCount > 1) "s" else ""} (Mondays excluded • Weekly Off)"
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.secondary
             )
@@ -906,6 +1117,7 @@ private fun LeaveRequestFormSheet(
                     when {
                         reason.trim().length < 2 -> validationError = "Please enter a brief reason."
                         endDate < startDate -> validationError = "End date cannot be earlier than start date."
+                        daysCount == 0L -> validationError = "Monday is the weekly off — select at least one working day (Tue–Sun)."
                         daysCount > 90 -> validationError = "Maximum single leave request is 90 days."
                         else -> onSubmit(selectedType, startDate, endDate, daysCount, reason)
                     }

@@ -26,11 +26,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PendingActions
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.TrendingUp
@@ -71,6 +74,8 @@ import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
 import com.example.data.PaymentStatus
 import com.example.data.Payslip
+import com.example.data.RegularisationRequest
+import com.example.data.RegularisationStatus
 import com.example.data.UserProfile
 import com.example.data.UserRole
 import com.example.ui.HrAnalyticsSummary
@@ -245,30 +250,126 @@ fun AdminAnalyticsScreen(
 @Composable
 fun AdminApprovalsScreen(
     requests: List<LeaveRequest>,
+    regularisations: List<RegularisationRequest>,
     employees: List<UserProfile>,
     isBusy: Boolean,
     onReview: (LeaveRequest, LeaveStatus, String, UserProfile?) -> Unit,
+    onReviewRegularisation: (RegularisationRequest, RegularisationStatus, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var selectedTab by remember { mutableIntStateOf(0) }
     var filterStatus by remember { mutableStateOf<LeaveStatus?>(LeaveStatus.PENDING) }
+    var regFilterStatus by remember { mutableStateOf<RegularisationStatus?>(RegularisationStatus.PENDING) }
     var activeReview by remember { mutableStateOf<Pair<LeaveRequest, LeaveStatus>?>(null) }
+    var activeRegReview by remember { mutableStateOf<Pair<RegularisationRequest, RegularisationStatus>?>(null) }
     var commentText by remember { mutableStateOf("") }
+
+    val pendingLeavesCount = requests.count { it.parsedStatus == LeaveStatus.PENDING }
+    val pendingRegCount = regularisations.count { it.parsedStatus == RegularisationStatus.PENDING }
 
     val filtered = remember(requests, filterStatus) {
         if (filterStatus == null) requests else requests.filter { it.parsedStatus == filterStatus }
     }
+    val filteredRegs = remember(regularisations, regFilterStatus) {
+        if (regFilterStatus == null) regularisations else regularisations.filter { it.parsedStatus == regFilterStatus }
+    }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            SectionHeader(
-                title = "Manager Approvals",
-                subtitle = "${requests.count { it.parsedStatus == LeaveStatus.PENDING }} pending review"
+    Column(modifier = modifier.fillMaxSize()) {
+        SecondaryTabRow(selectedTabIndex = selectedTab) {
+            Tab(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                text = { Text("Leaves ($pendingLeavesCount)") }
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                text = { Text("Regularisation ($pendingRegCount)") }
             )
         }
+
+        if (selectedTab == 1) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    SectionHeader(
+                        title = "Regularisation Approvals",
+                        subtitle = "$pendingRegCount pending review"
+                    )
+                }
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            FilterChip(
+                                selected = regFilterStatus == RegularisationStatus.PENDING,
+                                onClick = { regFilterStatus = RegularisationStatus.PENDING },
+                                label = { Text("Pending ($pendingRegCount)") }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = regFilterStatus == RegularisationStatus.APPROVED,
+                                onClick = { regFilterStatus = RegularisationStatus.APPROVED },
+                                label = { Text("Approved") }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = regFilterStatus == RegularisationStatus.REJECTED,
+                                onClick = { regFilterStatus = RegularisationStatus.REJECTED },
+                                label = { Text("Declined") }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = regFilterStatus == null,
+                                onClick = { regFilterStatus = null },
+                                label = { Text("All (${regularisations.size})") }
+                            )
+                        }
+                    }
+                }
+                if (filteredRegs.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            icon = Icons.Outlined.PendingActions,
+                            title = "No regularisation requests",
+                            message = "When employees miss login and submit a regularisation request, it appears here for approval."
+                        )
+                    }
+                } else {
+                    items(filteredRegs, key = { it.id.ifBlank { it.userId + it.dateKey } }) { req ->
+                        RegularisationRequestCard(
+                            request = req,
+                            showEmployeeName = true,
+                            reviewerActions = {
+                                if (req.parsedStatus == RegularisationStatus.PENDING) {
+                                    RegularisationApproveDeclineRow(
+                                        isBusy = isBusy,
+                                        onDecline = { activeRegReview = req to RegularisationStatus.REJECTED },
+                                        onApprove = { activeRegReview = req to RegularisationStatus.APPROVED }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    SectionHeader(
+                        title = "Manager Approvals",
+                        subtitle = "$pendingLeavesCount pending review"
+                    )
+                }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
@@ -353,6 +454,8 @@ fun AdminApprovalsScreen(
                 )
             }
         }
+        }
+        }
     }
 
     activeReview?.let { (req, decision) ->
@@ -394,6 +497,19 @@ fun AdminApprovalsScreen(
             }
         )
     }
+
+    activeRegReview?.let { (req, decision) ->
+        RegularisationReviewDialog(
+            request = req,
+            decision = decision,
+            isBusy = isBusy,
+            onDismiss = { activeRegReview = null },
+            onConfirm = { comment ->
+                activeRegReview = null
+                onReviewRegularisation(req, decision, comment)
+            }
+        )
+    }
 }
 
 @Composable
@@ -403,15 +519,59 @@ fun AdminTeamAndPayrollScreen(
     allAttendance: List<AttendanceRecord>,
     allPayslips: List<Payslip>,
     isBusy: Boolean,
-    onUpdateEmployee: (UserProfile, UserRole, String, String, String, Double, Long, Long, String) -> Unit,
+    onCreateEmployee: (
+        fullName: String,
+        email: String,
+        employeeCode: String,
+        role: UserRole,
+        department: String,
+        designation: String,
+        phone: String,
+        address: String,
+        emergencyContact: String,
+        joinDate: String,
+        monthlySalary: Double,
+        annualLeaveBalance: Long,
+        sickLeaveBalance: Long,
+        activeStatus: String,
+        reportingManagerId: String?,
+        reportingManagerName: String?
+    ) -> Unit,
+    onUpdateEmployee: (
+        UserProfile,
+        String,
+        String,
+        String,
+        String,
+        String,
+        UserRole,
+        String,
+        String,
+        String,
+        Double,
+        Long,
+        Long,
+        String,
+        String?,
+        String?
+    ) -> Unit,
+    onDeletePreAddedEmployee: (UserProfile) -> Unit,
+    onLinkPreAddedEmployee: (UserProfile, UserProfile) -> Unit,
     onPublishPayslip: (UserProfile, String, String, Double, Double, Double, Double, Long, Long, PaymentStatus, String, Payslip?) -> Unit,
     onExportFeedback: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
+    var showAddDialog by remember { mutableStateOf(false) }
     var editingEmployee by remember { mutableStateOf<UserProfile?>(null) }
+    var deleteCandidate by remember { mutableStateOf<UserProfile?>(null) }
     var payslipTarget by remember { mutableStateOf<UserProfile?>(null) }
+
+    val realUsersByEmail = remember(employees) {
+        employees.filter { !it.isPreRegistered && it.email.isNotBlank() }
+            .associateBy { it.email.trim().lowercase(Locale.ROOT) }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         SecondaryTabRow(selectedTabIndex = selectedTab) {
@@ -438,6 +598,8 @@ fun AdminTeamAndPayrollScreen(
                     val q = searchQuery.trim().lowercase(Locale.ROOT)
                     if (q.isEmpty()) employees else employees.filter {
                         it.fullName.lowercase(Locale.ROOT).contains(q) ||
+                            it.email.lowercase(Locale.ROOT).contains(q) ||
+                            it.phone.lowercase(Locale.ROOT).contains(q) ||
                             it.department.lowercase(Locale.ROOT).contains(q) ||
                             it.employeeCode.lowercase(Locale.ROOT).contains(q)
                     }
@@ -448,10 +610,25 @@ fun AdminTeamAndPayrollScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
+                        Button(
+                            onClick = { showAddDialog = true },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("add_employee_button"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Outlined.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Add Employee", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    item {
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search name, department, or code…") },
+                            placeholder = { Text("Search name, email, phone, dept, or code…") },
                             leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -463,15 +640,21 @@ fun AdminTeamAndPayrollScreen(
                             EmptyStatePanel(
                                 icon = Icons.Outlined.Groups,
                                 title = "No team members found",
-                                message = "Employees appear automatically when they sign in with Google."
+                                message = "Tap Add Employee above to enter staff data yourself, or employees appear automatically after signing in."
                             )
                         }
                     } else {
                         items(filtered, key = { it.userId.ifBlank { it.id } }) { emp ->
+                            val matchingSignedIn = if (emp.isPreRegistered) {
+                                realUsersByEmail[emp.email.trim().lowercase(Locale.ROOT)]
+                            } else null
                             EmployeeAdminCard(
                                 employee = emp,
+                                matchingSignedInUser = matchingSignedIn,
                                 onEdit = { editingEmployee = emp },
-                                onIssuePayslip = { payslipTarget = emp }
+                                onIssuePayslip = { payslipTarget = emp },
+                                onLinkAccount = { real -> onLinkPreAddedEmployee(emp, real) },
+                                onDeletePreAdded = { deleteCandidate = emp }
                             )
                         }
                     }
@@ -487,17 +670,69 @@ fun AdminTeamAndPayrollScreen(
         }
     }
 
+    if (showAddDialog) {
+        val suggestedCode = remember(employees.size) {
+            "SA-${1001 + employees.size}"
+        }
+        val activeCandidates = remember(employees) {
+            employees.filter { it.activeStatus == "ACTIVE" }
+        }
+        AddEmployeeDialog(
+            suggestedEmployeeCode = suggestedCode,
+            managerCandidates = activeCandidates,
+            isBusy = isBusy,
+            onDismiss = { showAddDialog = false },
+            onCreate = { fullName, email, code, role, dept, desig, phone, addr, emg, joinDate, salary, annBal, sickBal, status, mgrId, mgrName ->
+                showAddDialog = false
+                onCreateEmployee(fullName, email, code, role, dept, desig, phone, addr, emg, joinDate, salary, annBal, sickBal, status, mgrId, mgrName)
+            }
+        )
+    }
+
     editingEmployee?.let { emp ->
         val lockRole = emp.userId == currentAdminUid ||
             emp.email.equals(CompanyConstants.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
+        val managerCandidates = remember(employees, emp.userId) {
+            employees.filter { it.activeStatus == "ACTIVE" && it.userId != emp.userId }
+        }
         EditEmployeeDialog(
             employee = emp,
+            managerCandidates = managerCandidates,
             roleLocked = lockRole,
             isBusy = isBusy,
             onDismiss = { editingEmployee = null },
-            onSave = { role, dept, desig, code, salary, annBal, sickBal, status ->
+            onDeletePreAdded = if (emp.isPreRegistered) {
+                {
+                    editingEmployee = null
+                    deleteCandidate = emp
+                }
+            } else null,
+            onSave = { fullName, phone, addr, emg, joinDate, role, dept, desig, code, salary, annBal, sickBal, status, mgrId, mgrName ->
                 editingEmployee = null
-                onUpdateEmployee(emp, role, dept, desig, code, salary, annBal, sickBal, status)
+                onUpdateEmployee(emp, fullName, phone, addr, emg, joinDate, role, dept, desig, code, salary, annBal, sickBal, status, mgrId, mgrName)
+            }
+        )
+    }
+
+    deleteCandidate?.let { emp ->
+        AlertDialog(
+            onDismissRequest = { deleteCandidate = null },
+            title = { Text("Remove Employee?") },
+            text = {
+                Text("Remove pre-added record for ${emp.fullName} (${emp.email}) from the roster?")
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusCrimson),
+                    onClick = {
+                        deleteCandidate = null
+                        onDeletePreAddedEmployee(emp)
+                    }
+                ) { Text("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteCandidate = null }) { Text("Cancel") }
             }
         )
     }
@@ -524,8 +759,11 @@ fun AdminTeamAndPayrollScreen(
 @Composable
 private fun EmployeeAdminCard(
     employee: UserProfile,
+    matchingSignedInUser: UserProfile?,
     onEdit: () -> Unit,
-    onIssuePayslip: () -> Unit
+    onIssuePayslip: () -> Unit,
+    onLinkAccount: (UserProfile) -> Unit,
+    onDeletePreAdded: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -565,11 +803,45 @@ private fun EmployeeAdminCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary
                     )
+                    if (employee.email.isNotBlank() || employee.phone.isNotBlank()) {
+                        Text(
+                            listOfNotNull(
+                                employee.email.takeIf { it.isNotBlank() },
+                                employee.phone.takeIf { it.isNotBlank() }
+                            ).joinToString(" • "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!employee.reportingManagerName.isNullOrBlank()) {
+                        Text(
+                            "Reports to: ${employee.reportingManagerName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
-                StatusChip(
-                    text = if (employee.hasAdminAccess) "ADMIN" else "STAFF",
-                    tone = if (employee.hasAdminAccess) StatusTone.BRONZE else StatusTone.NAVY
-                )
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StatusChip(
+                        text = if (employee.hasAdminAccess) "ADMIN" else "STAFF",
+                        tone = if (employee.hasAdminAccess) StatusTone.BRONZE else StatusTone.NAVY
+                    )
+                    if (employee.isPreRegistered) {
+                        StatusChip(text = "PRE-ADDED", tone = StatusTone.SLATE)
+                    }
+                }
+            }
+            if (matchingSignedInUser != null) {
+                OutlinedButton(
+                    onClick = { onLinkAccount(matchingSignedInUser) },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, StatusEmerald)
+                ) {
+                    Icon(Icons.Outlined.Link, contentDescription = null, tint = StatusEmerald, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Merge with Signed-In Account", color = StatusEmerald)
+                }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -580,16 +852,27 @@ private fun EmployeeAdminCard(
                 ) {
                     Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Edit Role / Pay")
+                    Text("Edit Details")
                 }
-                Button(
-                    onClick = onIssuePayslip,
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Payslip")
+                if (employee.isPreRegistered) {
+                    OutlinedButton(
+                        onClick = onDeletePreAdded,
+                        modifier = Modifier.height(48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusCrimson)
+                    ) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove pre-added employee", modifier = Modifier.size(18.dp))
+                    }
+                } else {
+                    Button(
+                        onClick = onIssuePayslip,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Payslip")
+                    }
                 }
             }
         }
@@ -599,11 +882,18 @@ private fun EmployeeAdminCard(
 @Composable
 private fun EditEmployeeDialog(
     employee: UserProfile,
+    managerCandidates: List<UserProfile>,
     roleLocked: Boolean,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onSave: (UserRole, String, String, String, Double, Long, Long, String) -> Unit
+    onDeletePreAdded: (() -> Unit)? = null,
+    onSave: (String, String, String, String, String, UserRole, String, String, String, Double, Long, Long, String, String?, String?) -> Unit
 ) {
+    var fullName by remember { mutableStateOf(employee.fullName) }
+    var phone by remember { mutableStateOf(employee.phone) }
+    var address by remember { mutableStateOf(employee.address) }
+    var emergencyContact by remember { mutableStateOf(employee.emergencyContact) }
+    var joinDate by remember { mutableStateOf(employee.joinDate) }
     var role by remember { mutableStateOf(employee.parsedRole) }
     var department by remember { mutableStateOf(employee.department) }
     var designation by remember { mutableStateOf(employee.designation) }
@@ -612,6 +902,8 @@ private fun EditEmployeeDialog(
     var annualBal by remember { mutableStateOf(employee.annualLeaveBalance.toString()) }
     var sickBal by remember { mutableStateOf(employee.sickLeaveBalance.toString()) }
     var activeStatus by remember { mutableStateOf(employee.activeStatus) }
+    var reportingManagerId by remember { mutableStateOf(employee.reportingManagerId) }
+    var reportingManagerName by remember { mutableStateOf(employee.reportingManagerName) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -622,6 +914,14 @@ private fun EditEmployeeDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                OutlinedTextField(value = fullName, onValueChange = { fullName = it.take(100); validationError = null }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = phone, onValueChange = { phone = it.take(30) }, label = { Text("Phone Number") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = address, onValueChange = { address = it.take(300) }, label = { Text("Address") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = emergencyContact, onValueChange = { emergencyContact = it.take(120) }, label = { Text("Emergency Contact") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = code, onValueChange = { code = it.take(32); validationError = null }, label = { Text("Emp Code *") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = joinDate, onValueChange = { joinDate = it.take(10) }, label = { Text("Join Date") }, placeholder = { Text("YYYY-MM-DD") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
                 Text(
                     text = if (roleLocked) "Role (Protected Admin Account)" else "Role",
                     style = MaterialTheme.typography.labelMedium
@@ -636,8 +936,7 @@ private fun EditEmployeeDialog(
                         )
                     }
                 }
-                OutlinedTextField(value = code, onValueChange = { code = it.take(32); validationError = null }, label = { Text("Employee Code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = designation, onValueChange = { designation = it.take(80); validationError = null }, label = { Text("Designation") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = designation, onValueChange = { designation = it.take(80); validationError = null }, label = { Text("Designation *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Text("Department", style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(CompanyConstants.DEPARTMENTS) { dept ->
@@ -674,9 +973,24 @@ private fun EditEmployeeDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                ReportingManagerPicker(
+                    candidates = managerCandidates,
+                    selectedManagerId = reportingManagerId,
+                    onSelect = { id, name ->
+                        reportingManagerId = id
+                        reportingManagerName = name
+                    }
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = activeStatus == "ACTIVE", onClick = { activeStatus = "ACTIVE" }, label = { Text("Active") })
                     FilterChip(selected = activeStatus == "INACTIVE", onClick = { activeStatus = "INACTIVE" }, label = { Text("Inactive") })
+                }
+                if (onDeletePreAdded != null) {
+                    TextButton(onClick = onDeletePreAdded) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = StatusCrimson, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Remove Pre-Added Record", color = StatusCrimson)
+                    }
                 }
                 if (validationError != null) {
                     Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -689,10 +1003,16 @@ private fun EditEmployeeDialog(
                 onClick = {
                     val parsedSalary = salary.toDoubleOrNull()
                     when {
+                        fullName.trim().isEmpty() -> validationError = "Full name is required."
                         code.trim().length < 2 -> validationError = "Employee code must be at least 2 characters."
                         designation.trim().isEmpty() -> validationError = "Designation is required."
                         parsedSalary == null || parsedSalary < 0.0 -> validationError = "Enter a valid non-negative salary."
                         else -> onSave(
+                            fullName,
+                            phone,
+                            address,
+                            emergencyContact,
+                            joinDate,
                             role,
                             department,
                             designation,
@@ -700,7 +1020,9 @@ private fun EditEmployeeDialog(
                             parsedSalary,
                             (annualBal.toLongOrNull() ?: 0L).coerceIn(0L, 365L),
                             (sickBal.toLongOrNull() ?: 0L).coerceIn(0L, 365L),
-                            activeStatus
+                            activeStatus,
+                            reportingManagerId,
+                            reportingManagerName
                         )
                     }
                 }

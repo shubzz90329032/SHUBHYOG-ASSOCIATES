@@ -32,6 +32,8 @@
         "sickLeaveBalance": { "type": "integer", "description": "Remaining sick leave days." },
         "activeStatus": { "type": "string", "enum": ["ACTIVE", "INACTIVE"], "description": "Employment status." },
         "photoUrl": { "type": "string", "description": "Optional Google profile photo URL." },
+        "reportingManagerId": { "type": "string", "description": "Optional UID of assigned reporting manager." },
+        "reportingManagerName": { "type": "string", "description": "Optional display name of assigned reporting manager." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
       },
@@ -58,6 +60,31 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "employeeName", "department", "dateKey", "status", "workLocation", "clockInTime", "clockInDisplay", "hoursWorked", "createdAt", "updatedAt"]
+    },
+    "RegularisationRequest": {
+      "title": "RegularisationRequest",
+      "description": "Attendance regularisation request for missed login/logout approved by reporting manager or HR Admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Requester Firebase Auth UID." },
+        "employeeName": { "type": "string", "description": "Requester display name." },
+        "department": { "type": "string", "description": "Requester department." },
+        "dateKey": { "type": "string", "description": "Attendance date in YYYY-MM-DD format." },
+        "requestedClockIn": { "type": "string", "description": "Requested login time (e.g., 09:30 AM)." },
+        "requestedClockOut": { "type": "string", "description": "Optional requested logout time (e.g., 07:00 PM)." },
+        "workLocation": { "type": "string", "enum": ["HEAD_OFFICE", "SITE_VISIT", "REMOTE"], "description": "Work mode." },
+        "reason": { "type": "string", "description": "Reason for missed login/regularisation." },
+        "reportingManagerId": { "type": "string", "description": "Optional assigned reporting manager UID." },
+        "reportingManagerName": { "type": "string", "description": "Optional assigned reporting manager name." },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "CANCELLED"], "description": "Approval workflow state." },
+        "managerComment": { "type": "string", "description": "Optional reviewer decision comment." },
+        "reviewedBy": { "type": "string", "description": "Optional reviewer UID." },
+        "reviewedByName": { "type": "string", "description": "Optional reviewer display name." },
+        "reviewedAt": { "type": "string", "format": "date-time", "description": "Optional review server timestamp." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "employeeName", "department", "dateKey", "requestedClockIn", "workLocation", "reason", "status", "createdAt", "updatedAt"]
     },
     "LeaveRequest": {
       "title": "LeaveRequest",
@@ -139,6 +166,10 @@
     "/attendance/{recordId}": {
       "schema": { "$ref": "#/entities/AttendanceRecord" },
       "description": "Daily employee clock-in and clock-out logs."
+    },
+    "/regularisation_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/RegularisationRequest" },
+      "description": "Missed login/logout attendance regularisation requests reviewed by reporting managers or HR Admin."
     },
     "/leave_requests/{requestId}": {
       "schema": { "$ref": "#/entities/LeaveRequest" },

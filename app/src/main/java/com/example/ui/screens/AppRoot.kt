@@ -82,9 +82,12 @@ import com.example.data.CompanyConstants
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
 import com.example.data.Payslip
+import com.example.data.RegularisationRequest
+import com.example.data.RegularisationStatus
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.signOutUser
+import com.example.util.todayDateKey
 import com.example.ui.FeedbackEvent
 import com.example.ui.ShubhyogViewModel
 import com.example.ui.components.BrandLogoBadge
@@ -120,12 +123,15 @@ fun AppRoot(
     val isOnline by observeNetworkOnline(context).collectAsStateWithLifecycle(initialValue = true)
 
     val myAttendanceState by viewModel.myAttendanceState.collectAsStateWithLifecycle()
+    val myRegularisationsState by viewModel.myRegularisationsState.collectAsStateWithLifecycle()
+    val managedRegularisationsState by viewModel.managedRegularisationsState.collectAsStateWithLifecycle()
     val myLeavesState by viewModel.myLeaveRequestsState.collectAsStateWithLifecycle()
     val myPayslipsState by viewModel.myPayslipsState.collectAsStateWithLifecycle()
     val notificationsState by viewModel.notificationsState.collectAsStateWithLifecycle()
 
     val allEmployeesState by viewModel.allEmployeesState.collectAsStateWithLifecycle()
     val allAttendanceState by viewModel.allAttendanceState.collectAsStateWithLifecycle()
+    val allRegularisationsState by viewModel.allRegularisationsState.collectAsStateWithLifecycle()
     val allLeavesState by viewModel.allLeaveRequestsState.collectAsStateWithLifecycle()
     val allPayslipsState by viewModel.allPayslipsState.collectAsStateWithLifecycle()
 
@@ -134,6 +140,7 @@ fun AppRoot(
     var showNotificationsSheet by remember { mutableStateOf(false) }
     var showPrivacyPolicy by remember { mutableStateOf(false) }
     var showDeletionDialogFromPolicy by remember { mutableStateOf(false) }
+    var regularisationInitialDate by remember { mutableStateOf<String?>(null) }
 
     // Feedback snackbars & real-time local notification trigger
     LaunchedEffect(viewModel) {
@@ -152,26 +159,31 @@ fun AppRoot(
 
     val profile = (profileState as? UiState.Success)?.data
     val myAttendance = (myAttendanceState as? UiState.Success)?.data.orEmpty()
+    val myRegularisations = (myRegularisationsState as? UiState.Success)?.data.orEmpty()
+    val managedRegularisations = (managedRegularisationsState as? UiState.Success)?.data.orEmpty()
     val myLeaves = (myLeavesState as? UiState.Success)?.data.orEmpty()
     val myPayslips = (myPayslipsState as? UiState.Success)?.data.orEmpty()
 
     val employees = (allEmployeesState as? UiState.Success)?.data.orEmpty()
     val allAttendance = (allAttendanceState as? UiState.Success)?.data.orEmpty()
+    val allRegularisations = (allRegularisationsState as? UiState.Success)?.data.orEmpty()
     val allLeaves = (allLeavesState as? UiState.Success)?.data.orEmpty()
     val allPayslips = (allPayslipsState as? UiState.Success)?.data.orEmpty()
 
     val isAdmin = profile?.hasAdminAccess == true
-    val pendingApprovalCount = allLeaves.count { it.parsedStatus == LeaveStatus.PENDING }
+    val pendingApprovalCount = allLeaves.count { it.parsedStatus == LeaveStatus.PENDING } +
+        allRegularisations.count { it.parsedStatus == RegularisationStatus.PENDING }
+    val pendingManagedRegCount = managedRegularisations.count { it.parsedStatus == RegularisationStatus.PENDING }
     val hasPendingDeletionRequest = remember(notifications, profile?.userId) {
         profile != null && notifications.any {
             it.recipientUid == profile.userId && it.title == "Deletion Request Received"
         }
     }
 
-    val employeeTabs = remember {
+    val employeeTabs = remember(pendingManagedRegCount) {
         listOf(
             NavDestination("home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
-            NavDestination("attendance", "Attendance", Icons.Filled.Schedule, Icons.Outlined.Schedule),
+            NavDestination("attendance", "Attendance", Icons.Filled.Schedule, Icons.Outlined.Schedule, pendingManagedRegCount),
             NavDestination("leaves", "Time Off", Icons.Filled.EventAvailable, Icons.Outlined.EventAvailable),
             NavDestination("payslips", "Payslips", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
             NavDestination("profile", "Profile", Icons.Filled.Person, Icons.Outlined.Person)
@@ -416,10 +428,13 @@ fun AppRoot(
                                 isAdmin = isAdmin,
                                 isBusy = isBusy,
                                 myAttendance = myAttendance,
+                                myRegularisations = myRegularisations,
+                                managedRegularisations = managedRegularisations,
                                 myLeaves = myLeaves,
                                 myPayslips = myPayslips,
                                 employees = employees,
                                 allAttendance = allAttendance,
+                                allRegularisations = allRegularisations,
                                 allLeaves = allLeaves,
                                 allPayslips = allPayslips,
                                 hasPendingDeletionRequest = hasPendingDeletionRequest,
@@ -427,6 +442,7 @@ fun AppRoot(
                                 onAdminPersonalSubTabChange = { adminPersonalSubTab = it },
                                 viewModel = viewModel,
                                 onNavigateTab = { currentTabId = it },
+                                onRequestRegularisation = { dateKey -> regularisationInitialDate = dateKey.ifBlank { todayDateKey() } },
                                 onOpenPrivacyPolicy = { showPrivacyPolicy = true },
                                 onSignOut = {
                                     signOutUser(credentialManager, scope)
@@ -448,6 +464,19 @@ fun AppRoot(
             onDismiss = { showNotificationsSheet = false }
         )
     }
+
+    if (regularisationInitialDate != null && profile != null) {
+        RegularisationRequestFormSheet(
+            profile = profile,
+            initialDateKey = regularisationInitialDate ?: todayDateKey(),
+            isBusy = isBusy,
+            onDismiss = { regularisationInitialDate = null },
+            onSubmit = { dateKey, clockIn, clockOut, location, reason ->
+                regularisationInitialDate = null
+                viewModel.submitRegularisationRequest(dateKey, clockIn, clockOut, location, reason)
+            }
+        )
+    }
 }
 
 @Composable
@@ -457,10 +486,13 @@ private fun ScreenContentSwitch(
     isAdmin: Boolean,
     isBusy: Boolean,
     myAttendance: List<AttendanceRecord>,
+    myRegularisations: List<RegularisationRequest>,
+    managedRegularisations: List<RegularisationRequest>,
     myLeaves: List<LeaveRequest>,
     myPayslips: List<Payslip>,
     employees: List<UserProfile>,
     allAttendance: List<AttendanceRecord>,
+    allRegularisations: List<RegularisationRequest>,
     allLeaves: List<LeaveRequest>,
     allPayslips: List<Payslip>,
     hasPendingDeletionRequest: Boolean,
@@ -468,6 +500,7 @@ private fun ScreenContentSwitch(
     onAdminPersonalSubTabChange: (Int) -> Unit,
     viewModel: ShubhyogViewModel,
     onNavigateTab: (String) -> Unit,
+    onRequestRegularisation: (String) -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
@@ -491,10 +524,14 @@ private fun ScreenContentSwitch(
         "approvals" -> {
             AdminApprovalsScreen(
                 requests = allLeaves,
+                regularisations = allRegularisations,
                 employees = employees,
                 isBusy = isBusy,
                 onReview = { req, decision, comment, empProfile ->
                     viewModel.reviewLeaveRequest(req, decision, comment, empProfile)
+                },
+                onReviewRegularisation = { req, decision, comment ->
+                    viewModel.reviewRegularisationRequest(req, decision, comment)
                 },
                 modifier = modifier
             )
@@ -506,8 +543,17 @@ private fun ScreenContentSwitch(
                 allAttendance = allAttendance,
                 allPayslips = allPayslips,
                 isBusy = isBusy,
-                onUpdateEmployee = { emp, role, dept, desig, code, sal, ann, sick, status ->
-                    viewModel.adminUpdateEmployee(emp, role, dept, desig, code, sal, ann, sick, status)
+                onCreateEmployee = { fullName, email, code, role, dept, desig, phone, addr, emg, joinDate, sal, ann, sick, status, mgrId, mgrName ->
+                    viewModel.adminCreateEmployee(fullName, email, code, role, dept, desig, phone, addr, emg, joinDate, sal, ann, sick, status, mgrId, mgrName)
+                },
+                onUpdateEmployee = { emp, fullName, phone, addr, emg, joinDate, role, dept, desig, code, sal, ann, sick, status, mgrId, mgrName ->
+                    viewModel.adminUpdateEmployee(emp, fullName, phone, addr, emg, joinDate, role, dept, desig, code, sal, ann, sick, status, mgrId, mgrName)
+                },
+                onDeletePreAddedEmployee = { emp ->
+                    viewModel.adminDeletePreAddedEmployee(emp)
+                },
+                onLinkPreAddedEmployee = { preAdded, realUser ->
+                    viewModel.adminLinkPreAddedToSignedInUser(preAdded, realUser, employees)
                 },
                 onPublishPayslip = { emp, monthLabel, key, basic, hra, allow, ded, pres, abs, status, notes, existingSlip ->
                     viewModel.publishPayslip(emp, monthLabel, key, basic, hra, allow, ded, pres, abs, status, notes, existingSlip)
@@ -535,9 +581,21 @@ private fun ScreenContentSwitch(
                         onClockOut = { rec, note -> viewModel.clockOut(rec, note) },
                         onOpenLeaves = { onAdminPersonalSubTabChange(2) },
                         onOpenPayslips = { onAdminPersonalSubTabChange(3) },
-                        onOpenAttendance = { onAdminPersonalSubTabChange(1) }
+                        onOpenAttendance = { onAdminPersonalSubTabChange(1) },
+                        onRequestRegularisation = onRequestRegularisation
                     )
-                    1 -> AttendanceRecordsScreen(records = myAttendance)
+                    1 -> AttendanceRecordsScreen(
+                        records = myAttendance,
+                        myRegularisations = myRegularisations,
+                        managedRegularisations = managedRegularisations,
+                        showRegularisationTabs = true,
+                        isBusy = isBusy,
+                        onRequestRegularisation = onRequestRegularisation,
+                        onCancelRegularisation = { id -> viewModel.cancelRegularisationRequest(id) },
+                        onReviewRegularisation = { req, decision, comment ->
+                            viewModel.reviewRegularisationRequest(req, decision, comment)
+                        }
+                    )
                     2 -> LeaveRequestsScreen(
                         profile = profile,
                         requests = myLeaves,
@@ -563,9 +621,22 @@ private fun ScreenContentSwitch(
             onOpenLeaves = { onNavigateTab("leaves") },
             onOpenPayslips = { onNavigateTab("payslips") },
             onOpenAttendance = { onNavigateTab("attendance") },
+            onRequestRegularisation = onRequestRegularisation,
             modifier = modifier
         )
-        "attendance" -> AttendanceRecordsScreen(records = myAttendance, modifier = modifier)
+        "attendance" -> AttendanceRecordsScreen(
+            records = myAttendance,
+            myRegularisations = myRegularisations,
+            managedRegularisations = managedRegularisations,
+            showRegularisationTabs = true,
+            isBusy = isBusy,
+            onRequestRegularisation = onRequestRegularisation,
+            onCancelRegularisation = { id -> viewModel.cancelRegularisationRequest(id) },
+            onReviewRegularisation = { req, decision, comment ->
+                viewModel.reviewRegularisationRequest(req, decision, comment)
+            },
+            modifier = modifier
+        )
         "leaves" -> LeaveRequestsScreen(
             profile = profile,
             requests = myLeaves,

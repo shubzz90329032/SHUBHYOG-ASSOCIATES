@@ -64,6 +64,18 @@ enum class LeaveStatus(val label: String) {
     }
 }
 
+enum class RegularisationStatus(val label: String) {
+    PENDING("Pending"),
+    APPROVED("Approved"),
+    REJECTED("Rejected"),
+    CANCELLED("Cancelled");
+
+    companion object {
+        fun safeParse(raw: String?): RegularisationStatus =
+            entries.firstOrNull { it.name == raw } ?: PENDING
+    }
+}
+
 enum class PaymentStatus(val label: String) {
     PAID("Paid"),
     PROCESSING("Processing");
@@ -106,6 +118,8 @@ data class UserProfile(
     val sickLeaveBalance: Long = 12L,
     val activeStatus: String = "ACTIVE",
     val photoUrl: String? = null,
+    val reportingManagerId: String? = null,
+    val reportingManagerName: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -114,6 +128,9 @@ data class UserProfile(
 
     @get:Exclude
     val hasAdminAccess: Boolean get() = parsedRole == UserRole.ADMIN
+
+    @get:Exclude
+    val isPreRegistered: Boolean get() = userId.startsWith("pre_")
 }
 
 @Keep
@@ -137,6 +154,35 @@ data class AttendanceRecord(
 ) {
     @get:Exclude
     val parsedStatus: AttendanceStatus get() = AttendanceStatus.safeParse(status)
+
+    @get:Exclude
+    val parsedLocation: WorkLocation get() = WorkLocation.safeParse(workLocation)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class RegularisationRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val employeeName: String = "",
+    val department: String = "",
+    val dateKey: String = "",
+    val requestedClockIn: String = "10:00 AM",
+    val requestedClockOut: String? = null,
+    val workLocation: String = "HEAD_OFFICE",
+    val reason: String = "",
+    val reportingManagerId: String? = null,
+    val reportingManagerName: String? = null,
+    val status: String = "PENDING",
+    val managerComment: String? = null,
+    val reviewedBy: String? = null,
+    val reviewedByName: String? = null,
+    val reviewedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val parsedStatus: RegularisationStatus get() = RegularisationStatus.safeParse(status)
 
     @get:Exclude
     val parsedLocation: WorkLocation get() = WorkLocation.safeParse(workLocation)
@@ -226,6 +272,13 @@ data class SyncSnapshotInfo(
 object CompanyConstants {
     const val BOOTSTRAPPED_ADMIN_EMAIL = "admin.shubhyogassociates@gmail.com"
     const val ADMIN_GROUP_RECIPIENT = "ADMIN_GROUP"
+    const val SHIFT_START_HOUR = 10
+    const val SHIFT_START_MINUTE = 0
+    const val SHIFT_END_HOUR = 19
+    const val SHIFT_END_MINUTE = 0
+    const val SHIFT_DURATION_HOURS = 9.0
+    const val SHIFT_HOURS_LABEL = "10:00 AM – 7:00 PM"
+    const val WEEKLY_OFF_LABEL = "Every Monday"
     val DEPARTMENTS = listOf(
         "Management",
         "Architecture",

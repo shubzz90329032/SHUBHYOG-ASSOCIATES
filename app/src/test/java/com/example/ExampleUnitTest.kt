@@ -5,12 +5,19 @@ import com.example.data.LeaveStatus
 import com.example.data.LeaveType
 import com.example.data.NotificationCategory
 import com.example.data.PaymentStatus
+import com.example.data.RegularisationStatus
 import com.example.data.UserRole
 import com.example.data.WorkLocation
+import com.example.util.calculateHoursBetweenTimes
 import com.example.util.daysBetweenInclusive
 import com.example.util.formatHours
+import com.example.util.isWithinOfficialHours
+import com.example.util.workingDaysBetweenInclusive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Calendar
 
 class ExampleUnitTest {
 
@@ -39,5 +46,37 @@ class ExampleUnitTest {
         assertEquals("8h 30m", formatHours(8.5))
         assertEquals("0h 15m", formatHours(0.25))
         assertEquals("9h 0m", formatHours(9.0))
+    }
+
+    @Test
+    fun workingDaysBetweenInclusive_excludesMondayWeeklyOff() {
+        // 2026-12-28 is Monday
+        assertEquals(0L, workingDaysBetweenInclusive("2026-12-28", "2026-12-28"))
+        // Sun 27 Dec to Tue 29 Dec => 2 working days (Mon 28 excluded)
+        assertEquals(2L, workingDaysBetweenInclusive("2026-12-27", "2026-12-29"))
+        // Full 7-day week => 6 working days
+        assertEquals(6L, workingDaysBetweenInclusive("2026-12-27", "2027-01-02"))
+    }
+
+    @Test
+    fun regularisationStatus_andOfficialHoursWindow() {
+        assertEquals(RegularisationStatus.PENDING, RegularisationStatus.safeParse("UNKNOWN"))
+        assertEquals(RegularisationStatus.APPROVED, RegularisationStatus.safeParse("APPROVED"))
+
+        fun timeAt(hour: Int, minute: Int) = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+        }.time
+
+        assertFalse(isWithinOfficialHours(timeAt(9, 59)))
+        assertTrue(isWithinOfficialHours(timeAt(10, 0)))
+        assertTrue(isWithinOfficialHours(timeAt(14, 15)))
+        assertTrue(isWithinOfficialHours(timeAt(19, 0)))
+        assertFalse(isWithinOfficialHours(timeAt(19, 1)))
+
+        assertEquals(9.0, calculateHoursBetweenTimes("2026-12-24", "10:00 AM", "07:00 PM"), 0.001)
+        assertEquals(0.0, calculateHoursBetweenTimes("2026-12-24", "07:00 PM", "10:00 AM"), 0.001)
+        assertEquals(0.0, calculateHoursBetweenTimes("2026-12-24", "10:00 AM", null), 0.001)
     }
 }

@@ -5,11 +5,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppNotification
 import com.example.data.AttendanceRecord
+import com.example.data.CompanyConstants
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
 import com.example.data.LeaveType
 import com.example.data.PaymentStatus
 import com.example.data.Payslip
+import com.example.data.RegularisationRequest
+import com.example.data.RegularisationStatus
 import com.example.data.ShubhyogRepository
 import com.example.data.SyncSnapshotInfo
 import com.example.data.UiState
@@ -133,6 +136,14 @@ class ShubhyogViewModel(
         repository.observeMyAttendance(currentUserId)
             .toUiState("Failed to load attendance records")
 
+    val myRegularisationsState: StateFlow<UiState<List<RegularisationRequest>>> =
+        repository.observeMyRegularisationRequests(currentUserId)
+            .toUiState("Failed to load regularisation requests")
+
+    val managedRegularisationsState: StateFlow<UiState<List<RegularisationRequest>>> =
+        repository.observeManagedRegularisationRequests(currentUserId)
+            .toUiState("Failed to load team regularisation requests")
+
     val myLeaveRequestsState: StateFlow<UiState<List<LeaveRequest>>> =
         repository.observeMyLeaveRequests(currentUserId)
             .toUiState("Failed to load time-off requests")
@@ -181,6 +192,13 @@ class ShubhyogViewModel(
             }
             .toUiState("Failed to load team time-off requests")
 
+    val allRegularisationsState: StateFlow<UiState<List<RegularisationRequest>>> =
+        isAdminFlow
+            .flatMapLatest { isAdmin ->
+                if (isAdmin) repository.observeAllRegularisationRequests(currentUserId) else flowOf(emptyList())
+            }
+            .toUiState("Failed to load company regularisation requests")
+
     val allPayslipsState: StateFlow<UiState<List<Payslip>>> =
         isAdminFlow
             .flatMapLatest { isAdmin ->
@@ -211,7 +229,7 @@ class ShubhyogViewModel(
         val onTimeFactor = if (presentToday > 0) {
             ((presentToday - lateToday).toDouble() / presentToday * 100.0).toInt()
         } else 100
-        val hoursFactor = ((avgHours / 8.0) * 100.0).toInt().coerceIn(0, 100)
+        val hoursFactor = ((avgHours / CompanyConstants.SHIFT_DURATION_HOURS) * 100.0).toInt().coerceIn(0, 100)
         val productivityScore = if (attendance.isEmpty()) 0 else {
             (attendanceRate * 0.45 + onTimeFactor * 0.25 + hoursFactor * 0.30).toInt().coerceIn(0, 100)
         }
@@ -287,6 +305,45 @@ class ShubhyogViewModel(
         }
     }
 
+    fun submitRegularisationRequest(
+        dateKey: String,
+        requestedClockIn: String,
+        requestedClockOut: String?,
+        workLocation: WorkLocation,
+        reason: String
+    ) {
+        val profile = currentProfile.value ?: return
+        val approver = profile.reportingManagerName?.takeIf { it.isNotBlank() } ?: "HR Admin"
+        runAction("Regularisation sent to $approver for approval") {
+            repository.submitRegularisationRequest(
+                profile = profile,
+                dateKey = dateKey,
+                requestedClockIn = requestedClockIn,
+                requestedClockOut = requestedClockOut,
+                workLocation = workLocation,
+                reason = reason
+            )
+        }
+    }
+
+    fun cancelRegularisationRequest(requestId: String) {
+        runAction("Regularisation request withdrawn") {
+            repository.cancelRegularisationRequest(requestId)
+        }
+    }
+
+    fun reviewRegularisationRequest(
+        request: RegularisationRequest,
+        decision: RegularisationStatus,
+        comment: String
+    ) {
+        val reviewer = currentProfile.value ?: return
+        val label = if (decision == RegularisationStatus.APPROVED) "approved & attendance updated" else "declined"
+        runAction("Regularisation $label") {
+            repository.reviewRegularisationRequest(request, decision, comment, reviewer)
+        }
+    }
+
     fun submitLeaveRequest(
         leaveType: LeaveType,
         startDate: String,
@@ -325,8 +382,53 @@ class ShubhyogViewModel(
         }
     }
 
+    fun adminCreateEmployee(
+        fullName: String,
+        email: String,
+        employeeCode: String,
+        role: UserRole,
+        department: String,
+        designation: String,
+        phone: String,
+        address: String,
+        emergencyContact: String,
+        joinDate: String,
+        monthlySalary: Double,
+        annualLeaveBalance: Long,
+        sickLeaveBalance: Long,
+        activeStatus: String,
+        reportingManagerId: String? = null,
+        reportingManagerName: String? = null
+    ) {
+        runAction("Employee added to roster") {
+            repository.adminCreateEmployee(
+                fullName = fullName,
+                email = email,
+                employeeCode = employeeCode,
+                role = role,
+                department = department,
+                designation = designation,
+                phone = phone,
+                address = address,
+                emergencyContact = emergencyContact,
+                joinDate = joinDate,
+                monthlySalary = monthlySalary,
+                annualLeaveBalance = annualLeaveBalance,
+                sickLeaveBalance = sickLeaveBalance,
+                activeStatus = activeStatus,
+                reportingManagerId = reportingManagerId,
+                reportingManagerName = reportingManagerName
+            )
+        }
+    }
+
     fun adminUpdateEmployee(
         targetEmployee: UserProfile,
+        fullName: String,
+        phone: String,
+        address: String,
+        emergencyContact: String,
+        joinDate: String,
         role: UserRole,
         department: String,
         designation: String,
@@ -334,13 +436,20 @@ class ShubhyogViewModel(
         monthlySalary: Double,
         annualLeaveBalance: Long,
         sickLeaveBalance: Long,
-        activeStatus: String
+        activeStatus: String,
+        reportingManagerId: String? = null,
+        reportingManagerName: String? = null
     ) {
         runAction("Employee record updated") {
             repository.adminUpdateEmployee(
                 targetUserId = targetEmployee.userId,
                 targetEmail = targetEmployee.email,
                 previousRole = targetEmployee.parsedRole,
+                fullName = fullName,
+                phone = phone,
+                address = address,
+                emergencyContact = emergencyContact,
+                joinDate = joinDate,
                 role = role,
                 department = department,
                 designation = designation,
@@ -348,8 +457,26 @@ class ShubhyogViewModel(
                 monthlySalary = monthlySalary,
                 annualLeaveBalance = annualLeaveBalance,
                 sickLeaveBalance = sickLeaveBalance,
-                activeStatus = activeStatus
+                activeStatus = activeStatus,
+                reportingManagerId = reportingManagerId,
+                reportingManagerName = reportingManagerName
             )
+        }
+    }
+
+    fun adminDeletePreAddedEmployee(targetEmployee: UserProfile) {
+        runAction("Removed ${targetEmployee.fullName} from roster") {
+            repository.adminDeletePreAddedEmployee(targetEmployee.userId)
+        }
+    }
+
+    fun adminLinkPreAddedToSignedInUser(
+        preAdded: UserProfile,
+        realUser: UserProfile,
+        subordinates: List<UserProfile> = emptyList()
+    ) {
+        runAction("Merged details into ${realUser.fullName}'s signed-in account") {
+            repository.adminLinkPreAddedToSignedInUser(preAdded, realUser, subordinates)
         }
     }
 

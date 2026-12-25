@@ -12,6 +12,7 @@ const ADMIN_UID = "admin_001";
 const ADMIN_EMAIL = "admin.shubhyogassociates@gmail.com";
 const ALICE_UID = "emp_alice";
 const BOB_UID = "emp_bob";
+const MGR_UID = "emp_manager";
 
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
@@ -107,6 +108,7 @@ test("Unauthenticated users cannot read or write any HR collection", async () =>
   const unauth = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauth.collection("users").get());
   await assertFails(unauth.collection("attendance").get());
+  await assertFails(unauth.collection("regularisation_requests").get());
   await assertFails(unauth.collection("leave_requests").get());
   await assertFails(unauth.collection("payslips").get());
   await assertFails(unauth.collection("notifications").get());
@@ -253,5 +255,137 @@ test("Notifications allow scoped reads and readState-only updates", async () => 
   await assertFails(adminDb.collection("notifications").doc("n_1").update({
     message: "Tampered",
     updatedAt: new Date(Date.now() - 1000),
+  }));
+});
+
+test("Reporting manager assignment, regularisation workflow, and manager attendance/notification rules", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const mgrDb = testEnv.authenticatedContext(MGR_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 5000);
+  const later = new Date(Date.now() - 1000);
+
+  // Create Alice & Manager profiles
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID)));
+  await assertSucceeds(mgrDb.collection("users").doc(MGR_UID).set(validUserPayload(MGR_UID, {
+    fullName: "Priya Deshmukh",
+    email: "priya@shubhyog.com",
+    employeeCode: "SA-1002",
+  })));
+
+  // Employee cannot assign their own reporting manager
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).update({
+    reportingManagerId: MGR_UID,
+    reportingManagerName: "Priya Deshmukh",
+    updatedAt: later,
+  }));
+
+  // HR Admin can assign reporting manager
+  await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).update({
+    reportingManagerId: MGR_UID,
+    reportingManagerName: "Priya Deshmukh",
+    updatedAt: later,
+  }));
+
+  // Alice submits regularisation request & notifies her reporting manager
+  const regPayload = {
+    userId: ALICE_UID,
+    employeeName: "Alice Sharma",
+    department: "Architecture",
+    dateKey: "2026-12-24",
+    requestedClockIn: "09:30 AM",
+    requestedClockOut: "07:00 PM",
+    workLocation: "HEAD_OFFICE",
+    reason: "Missed login during morning site briefing",
+    reportingManagerId: MGR_UID,
+    reportingManagerName: "Priya Deshmukh",
+    status: "PENDING",
+    createdAt: now,
+    updatedAt: now,
+  };
+  await assertSucceeds(aliceDb.collection("regularisation_requests").doc("reg_1").set(regPayload));
+  await assertSucceeds(aliceDb.collection("notifications").doc("n_mgr").set({
+    recipientUid: MGR_UID,
+    targetRole: "USER",
+    senderName: "Alice Sharma",
+    title: "Regularisation Request",
+    message: "Alice requested regularisation for 2026-12-24.",
+    category: "ATTENDANCE",
+    readState: "UNREAD",
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  // Bob (unrelated user) cannot read or approve Alice's regularisation request or notify Alice
+  await assertFails(bobDb.collection("regularisation_requests").doc("reg_1").get());
+  await assertFails(bobDb.collection("regularisation_requests").doc("reg_1").update({
+    status: "APPROVED",
+    updatedAt: later,
+  }));
+  await assertFails(bobDb.collection("notifications").doc("n_spam").set({
+    recipientUid: ALICE_UID,
+    targetRole: "USER",
+    senderName: "Bob",
+    title: "Spam",
+    message: "Should fail",
+    category: "ATTENDANCE",
+    readState: "UNREAD",
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  // Reporting manager queries assigned requests, approves reg_1, creates attendance, and notifies Alice
+  await assertSucceeds(mgrDb.collection("regularisation_requests").where("reportingManagerId", "==", MGR_UID).get());
+  await assertSucceeds(mgrDb.collection("regularisation_requests").doc("reg_1").update({
+    status: "APPROVED",
+    managerComment: "Confirmed at site briefing",
+    reviewedBy: MGR_UID,
+    reviewedByName: "Priya Deshmukh",
+    reviewedAt: later,
+    updatedAt: later,
+  }));
+  await assertSucceeds(mgrDb.collection("attendance").doc(`${ALICE_UID}_20261224`).set({
+    userId: ALICE_UID,
+    employeeName: "Alice Sharma",
+    department: "Architecture",
+    dateKey: "2026-12-24",
+    status: "PRESENT",
+    workLocation: "HEAD_OFFICE",
+    clockInTime: now,
+    clockInDisplay: "09:30 AM",
+    clockOutTime: later,
+    clockOutDisplay: "07:00 PM",
+    hoursWorked: 9.5,
+    note: "Regularised by Priya Deshmukh",
+    createdAt: now,
+    updatedAt: later,
+  }));
+  await assertSucceeds(mgrDb.collection("notifications").doc("n_alice_ok").set({
+    recipientUid: ALICE_UID,
+    targetRole: "USER",
+    senderName: "Priya Deshmukh",
+    title: "Regularisation Approved",
+    message: "Your attendance for 2026-12-24 was approved.",
+    category: "ATTENDANCE",
+    readState: "UNREAD",
+    createdAt: later,
+    updatedAt: later,
+  }));
+
+  // Alice cannot cancel after approval
+  await assertFails(aliceDb.collection("regularisation_requests").doc("reg_1").update({
+    status: "CANCELLED",
+    updatedAt: new Date(Date.now() - 500),
+  }));
+
+  // Alice can cancel her own PENDING request
+  await assertSucceeds(aliceDb.collection("regularisation_requests").doc("reg_2").set({
+    ...regPayload,
+    dateKey: "2026-12-23",
+  }));
+  await assertSucceeds(aliceDb.collection("regularisation_requests").doc("reg_2").update({
+    status: "CANCELLED",
+    updatedAt: later,
   }));
 });
