@@ -90,9 +90,21 @@ jobs:
             printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret"
           else
-            echo "::warning::app/google-services.json is missing. Add the GOOGLE_SERVICES_JSON GitHub secret so Firebase & Google Sign-In work in the APK."
-            echo "> **Warning:** \`app/google-services.json\` was not found. Add a \`GOOGLE_SERVICES_JSON\` repository secret in **Settings → Secrets and variables → Actions** and re-run this workflow so Firebase and Google Sign-In work in the APK." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::app/google-services.json is missing! Add the GOOGLE_SERVICES_JSON repository secret in GitHub Settings → Secrets and variables → Actions, then re-run this workflow."
+            {
+              echo "### Missing Firebase Config"
+              echo "The APK cannot open without \`app/google-services.json\`."
+              echo "1. Open **Settings → Secrets and variables → Actions → New repository secret**."
+              echo "2. Name it \`GOOGLE_SERVICES_JSON\` and paste the full contents of \`app/google-services.json\`."
+              echo "3. Re-run **Build Shubhyog HR APK**."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
+
+          python3 -m json.tool app/google-services.json > /dev/null || {
+            echo "::error::app/google-services.json is not valid JSON. Re-paste the complete file contents into the GOOGLE_SERVICES_JSON secret."
+            exit 1
+          }
 
       - name: Build Debug APK
         run: |
