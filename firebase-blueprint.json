@@ -56,6 +56,9 @@
         "clockOutDisplay": { "type": "string", "description": "Optional formatted clock-out time string." },
         "hoursWorked": { "type": "number", "description": "Calculated shift duration in hours." },
         "note": { "type": "string", "description": "Optional check-in or site note." },
+        "checkInLatitude": { "type": "number", "description": "Optional verified GPS latitude at clock-in." },
+        "checkInLongitude": { "type": "number", "description": "Optional verified GPS longitude at clock-in." },
+        "distanceFromOfficeMeters": { "type": "number", "description": "Optional distance from configured office center in meters." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
       },
@@ -152,12 +155,32 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
       },
       "required": ["recipientUid", "targetRole", "senderName", "title", "message", "category", "readState", "createdAt", "updatedAt"]
+    },
+    "OfficeLocationConfig": {
+      "title": "OfficeLocationConfig",
+      "description": "HR Admin-configured office coordinates and geofence radius (default 200m) for attendance verification.",
+      "type": "object",
+      "properties": {
+        "officeName": { "type": "string", "description": "Display name of the office." },
+        "officeAddress": { "type": "string", "description": "Full street address of the office." },
+        "latitude": { "type": "number", "description": "Office latitude (-90 to 90)." },
+        "longitude": { "type": "number", "description": "Office longitude (-180 to 180)." },
+        "radiusMeters": { "type": "number", "description": "Allowed attendance radius in meters (default 200)." },
+        "enforceGeofence": { "type": "boolean", "description": "Whether clock-in is restricted to the office radius." },
+        "updatedBy": { "type": "string", "description": "UID of the HR Admin who last updated this setting." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["officeName", "officeAddress", "latitude", "longitude", "radiusMeters", "enforceGeofence", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminMarker" },
       "description": "Trusted admin role registry."
+    },
+    "/company_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/OfficeLocationConfig" },
+      "description": "Company-wide HR settings including office_location geofence."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },

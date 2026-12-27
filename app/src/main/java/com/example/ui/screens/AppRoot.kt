@@ -81,6 +81,7 @@ import com.example.data.AttendanceRecord
 import com.example.data.CompanyConstants
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
+import com.example.data.OfficeLocationConfig
 import com.example.data.Payslip
 import com.example.data.RegularisationRequest
 import com.example.data.RegularisationStatus
@@ -123,6 +124,7 @@ fun AppRoot(
     val isOnline by observeNetworkOnline(context).collectAsStateWithLifecycle(initialValue = true)
 
     val myAttendanceState by viewModel.myAttendanceState.collectAsStateWithLifecycle()
+    val officeLocationState by viewModel.officeLocationState.collectAsStateWithLifecycle()
     val myRegularisationsState by viewModel.myRegularisationsState.collectAsStateWithLifecycle()
     val managedRegularisationsState by viewModel.managedRegularisationsState.collectAsStateWithLifecycle()
     val myLeavesState by viewModel.myLeaveRequestsState.collectAsStateWithLifecycle()
@@ -140,6 +142,7 @@ fun AppRoot(
     var showNotificationsSheet by remember { mutableStateOf(false) }
     var showPrivacyPolicy by remember { mutableStateOf(false) }
     var showDeletionDialogFromPolicy by remember { mutableStateOf(false) }
+    var showOfficeSettingsDialog by remember { mutableStateOf(false) }
     var regularisationInitialDate by remember { mutableStateOf<String?>(null) }
 
     // Feedback snackbars & real-time local notification trigger
@@ -158,6 +161,7 @@ fun AppRoot(
     }
 
     val profile = (profileState as? UiState.Success)?.data
+    val officeLocation = (officeLocationState as? UiState.Success)?.data ?: OfficeLocationConfig.defaultOffice()
     val myAttendance = (myAttendanceState as? UiState.Success)?.data.orEmpty()
     val myRegularisations = (myRegularisationsState as? UiState.Success)?.data.orEmpty()
     val managedRegularisations = (managedRegularisationsState as? UiState.Success)?.data.orEmpty()
@@ -427,6 +431,7 @@ fun AppRoot(
                                 profile = profile,
                                 isAdmin = isAdmin,
                                 isBusy = isBusy,
+                                officeLocation = officeLocation,
                                 myAttendance = myAttendance,
                                 myRegularisations = myRegularisations,
                                 managedRegularisations = managedRegularisations,
@@ -443,6 +448,7 @@ fun AppRoot(
                                 viewModel = viewModel,
                                 onNavigateTab = { currentTabId = it },
                                 onRequestRegularisation = { dateKey -> regularisationInitialDate = dateKey.ifBlank { todayDateKey() } },
+                                onOpenOfficeSettings = { showOfficeSettingsDialog = true },
                                 onOpenPrivacyPolicy = { showPrivacyPolicy = true },
                                 onSignOut = {
                                     signOutUser(credentialManager, scope)
@@ -477,6 +483,18 @@ fun AppRoot(
             }
         )
     }
+
+    if (showOfficeSettingsDialog && isAdmin) {
+        OfficeLocationDialog(
+            currentConfig = officeLocation,
+            isBusy = isBusy,
+            onDismiss = { showOfficeSettingsDialog = false },
+            onSave = { name, addr, lat, lng, radius, enforce ->
+                showOfficeSettingsDialog = false
+                viewModel.saveOfficeLocation(name, addr, lat, lng, radius, enforce)
+            }
+        )
+    }
 }
 
 @Composable
@@ -485,6 +503,7 @@ private fun ScreenContentSwitch(
     profile: UserProfile,
     isAdmin: Boolean,
     isBusy: Boolean,
+    officeLocation: OfficeLocationConfig?,
     myAttendance: List<AttendanceRecord>,
     myRegularisations: List<RegularisationRequest>,
     managedRegularisations: List<RegularisationRequest>,
@@ -501,6 +520,7 @@ private fun ScreenContentSwitch(
     viewModel: ShubhyogViewModel,
     onNavigateTab: (String) -> Unit,
     onRequestRegularisation: (String) -> Unit,
+    onOpenOfficeSettings: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
@@ -515,8 +535,10 @@ private fun ScreenContentSwitch(
                 employees = employees,
                 attendance = allAttendance,
                 leaves = allLeaves,
+                officeLocation = officeLocation,
                 onOpenApprovals = { onNavigateTab("approvals") },
                 onOpenTeam = { onNavigateTab("team") },
+                onOpenOfficeSettings = onOpenOfficeSettings,
                 onExportFeedback = { msg, err -> viewModel.showMessage(msg, err) },
                 modifier = modifier
             )
@@ -576,13 +598,15 @@ private fun ScreenContentSwitch(
                         attendance = myAttendance,
                         leaves = myLeaves,
                         payslips = myPayslips,
+                        officeLocation = officeLocation,
                         isBusy = isBusy,
-                        onClockIn = { loc, note -> viewModel.clockIn(loc, note) },
+                        onClockIn = { loc, note, fix -> viewModel.clockIn(loc, note, fix) },
                         onClockOut = { rec, note -> viewModel.clockOut(rec, note) },
                         onOpenLeaves = { onAdminPersonalSubTabChange(2) },
                         onOpenPayslips = { onAdminPersonalSubTabChange(3) },
                         onOpenAttendance = { onAdminPersonalSubTabChange(1) },
-                        onRequestRegularisation = onRequestRegularisation
+                        onRequestRegularisation = onRequestRegularisation,
+                        onOpenOfficeSettings = if (isAdmin) onOpenOfficeSettings else null
                     )
                     1 -> AttendanceRecordsScreen(
                         records = myAttendance,
@@ -615,13 +639,15 @@ private fun ScreenContentSwitch(
             attendance = myAttendance,
             leaves = myLeaves,
             payslips = myPayslips,
+            officeLocation = officeLocation,
             isBusy = isBusy,
-            onClockIn = { loc, note -> viewModel.clockIn(loc, note) },
+            onClockIn = { loc, note, fix -> viewModel.clockIn(loc, note, fix) },
             onClockOut = { rec, note -> viewModel.clockOut(rec, note) },
             onOpenLeaves = { onNavigateTab("leaves") },
             onOpenPayslips = { onNavigateTab("payslips") },
             onOpenAttendance = { onNavigateTab("attendance") },
             onRequestRegularisation = onRequestRegularisation,
+            onOpenOfficeSettings = if (isAdmin) onOpenOfficeSettings else null,
             modifier = modifier
         )
         "attendance" -> AttendanceRecordsScreen(
@@ -652,11 +678,13 @@ private fun ScreenContentSwitch(
         )
         "profile" -> ProfileScreen(
             profile = profile,
+            officeLocation = officeLocation,
             isBusy = isBusy,
             hasPendingDeletionRequest = hasPendingDeletionRequest,
             onUpdateProfile = { name, phone, addr, emg ->
                 viewModel.updateMyProfile(name, phone, addr, emg)
             },
+            onOpenOfficeSettings = if (isAdmin) onOpenOfficeSettings else null,
             onOpenPrivacyPolicy = onOpenPrivacyPolicy,
             onRequestAccountDeletion = { reason ->
                 viewModel.requestAccountDeletion(reason)

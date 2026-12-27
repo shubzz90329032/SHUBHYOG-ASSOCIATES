@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Phone
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CompanyConstants
+import com.example.data.OfficeLocationConfig
 import com.example.data.UserProfile
 import com.example.ui.components.StatusChip
 import com.example.ui.components.StatusTone
@@ -81,9 +83,11 @@ import java.util.Locale
 @Composable
 fun ProfileScreen(
     profile: UserProfile,
+    officeLocation: OfficeLocationConfig? = null,
     isBusy: Boolean,
     hasPendingDeletionRequest: Boolean,
     onUpdateProfile: (String, String, String, String) -> Unit,
+    onOpenOfficeSettings: (() -> Unit)? = null,
     onOpenPrivacyPolicy: () -> Unit,
     onRequestAccountDeletion: (String) -> Unit,
     onSignOut: () -> Unit,
@@ -230,6 +234,30 @@ fun ProfileScreen(
                         "Working Hours & Off",
                         "${CompanyConstants.SHIFT_HOURS_LABEL} • Off: ${CompanyConstants.WEEKLY_OFF_LABEL}"
                     )
+                    ProfileDetailRow(
+                        Icons.Outlined.LocationOn,
+                        "Office Attendance Area",
+                        when {
+                            officeLocation == null || !officeLocation.isConfigured ->
+                                "Not configured yet (200 m default)"
+                            !officeLocation.enforceGeofence ->
+                                "${officeLocation.officeName} (Geofence paused)"
+                            else ->
+                                "${officeLocation.officeName} • ${officeLocation.radiusMeters.toInt()} m radius" +
+                                    if (officeLocation.officeAddress.isNotBlank()) "\n${officeLocation.officeAddress}" else ""
+                        }
+                    )
+                    if (onOpenOfficeSettings != null) {
+                        OutlinedButton(
+                            onClick = onOpenOfficeSettings,
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("profile_office_geofence_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Outlined.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (officeLocation?.isConfigured == true) "Edit Office 200 m Circle" else "Set Office 200 m Circle")
+                        }
+                    }
                     ProfileDetailRow(
                         Icons.Outlined.CalendarToday,
                         "Leave Balances",

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.PendingActions
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.ReceiptLong
@@ -72,6 +73,7 @@ import com.example.data.AttendanceRecord
 import com.example.data.CompanyConstants
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
+import com.example.data.OfficeLocationConfig
 import com.example.data.PaymentStatus
 import com.example.data.Payslip
 import com.example.data.RegularisationRequest
@@ -101,8 +103,10 @@ fun AdminAnalyticsScreen(
     employees: List<UserProfile>,
     attendance: List<AttendanceRecord>,
     leaves: List<LeaveRequest>,
+    officeLocation: OfficeLocationConfig? = null,
     onOpenApprovals: () -> Unit,
     onOpenTeam: () -> Unit,
+    onOpenOfficeSettings: () -> Unit = {},
     onExportFeedback: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -221,6 +225,66 @@ fun AdminAnalyticsScreen(
                         subtitle = "Active workforce distribution"
                     )
                     DepartmentDonutChart(items = summary.departmentHeadcount)
+                }
+            }
+        }
+
+        // Office 200m Geofence Setup Card
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.LocationOn,
+                        contentDescription = null,
+                        tint = if (officeLocation?.isConfigured == true && officeLocation.enforceGeofence) {
+                            StatusEmerald
+                        } else BronzePrimary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (officeLocation?.isConfigured == true) {
+                                "${officeLocation.officeName} (${officeLocation.radiusMeters.toInt()} m)"
+                            } else {
+                                "Office Attendance Circle (200 m)"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = when {
+                                officeLocation == null || !officeLocation.isConfigured ->
+                                    "Tap Set Up to pin your office address so staff can only clock in within 200 m."
+                                !officeLocation.enforceGeofence ->
+                                    "Geofence currently paused • ${officeLocation.officeAddress.ifBlank { "Coordinates saved" }}"
+                                else ->
+                                    officeLocation.officeAddress.ifBlank {
+                                        String.format(Locale.US, "%.5f, %.5f", officeLocation.latitude, officeLocation.longitude)
+                                    }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenOfficeSettings,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.height(48.dp).testTag("admin_office_geofence_button")
+                    ) {
+                        Text(if (officeLocation?.isConfigured == true) "Edit" else "Set Up")
+                    }
                 }
             }
         }

@@ -149,6 +149,9 @@ data class AttendanceRecord(
     val clockOutDisplay: String? = null,
     val hoursWorked: Double = 0.0,
     val note: String? = null,
+    val checkInLatitude: Double? = null,
+    val checkInLongitude: Double? = null,
+    val distanceFromOfficeMeters: Double? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -269,9 +272,48 @@ data class SyncSnapshotInfo(
     val fromCache: Boolean = false
 )
 
+@Keep
+@IgnoreExtraProperties
+data class OfficeLocationConfig(
+    @DocumentId val id: String = "",
+    val officeName: String = CompanyConstants.DEFAULT_OFFICE_NAME,
+    val officeAddress: String = CompanyConstants.DEFAULT_OFFICE_ADDRESS,
+    val latitude: Double = CompanyConstants.DEFAULT_OFFICE_LATITUDE,
+    val longitude: Double = CompanyConstants.DEFAULT_OFFICE_LONGITUDE,
+    val radiusMeters: Double = CompanyConstants.DEFAULT_GEOFENCE_RADIUS_METERS,
+    val enforceGeofence: Boolean = true,
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val isConfigured: Boolean
+        get() = !(latitude == 0.0 && longitude == 0.0) &&
+            latitude in -90.0..90.0 &&
+            longitude in -180.0..180.0 &&
+            radiusMeters in 25.0..5000.0
+
+    companion object {
+        fun defaultOffice(): OfficeLocationConfig = OfficeLocationConfig(
+            id = CompanyConstants.OFFICE_GEOFENCE_DOC_ID,
+            officeName = CompanyConstants.DEFAULT_OFFICE_NAME,
+            officeAddress = CompanyConstants.DEFAULT_OFFICE_ADDRESS,
+            latitude = CompanyConstants.DEFAULT_OFFICE_LATITUDE,
+            longitude = CompanyConstants.DEFAULT_OFFICE_LONGITUDE,
+            radiusMeters = CompanyConstants.DEFAULT_GEOFENCE_RADIUS_METERS,
+            enforceGeofence = true
+        )
+    }
+}
+
 object CompanyConstants {
     const val BOOTSTRAPPED_ADMIN_EMAIL = "admin.shubhyogassociates@gmail.com"
     const val ADMIN_GROUP_RECIPIENT = "ADMIN_GROUP"
+    const val OFFICE_GEOFENCE_DOC_ID = "office_location"
+    const val DEFAULT_OFFICE_NAME = "Shubhyog Associates Head Office"
+    const val DEFAULT_OFFICE_ADDRESS = "JQ52+GQ Pimpri-Chinchwad, Maharashtra"
+    const val DEFAULT_OFFICE_LATITUDE = 18.608812
+    const val DEFAULT_OFFICE_LONGITUDE = 73.751938
+    const val DEFAULT_GEOFENCE_RADIUS_METERS = 200.0
     const val SHIFT_START_HOUR = 10
     const val SHIFT_START_MINUTE = 0
     const val SHIFT_END_HOUR = 19

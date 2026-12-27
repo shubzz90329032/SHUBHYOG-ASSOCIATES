@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Timer
@@ -42,6 +46,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,6 +69,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +86,7 @@ import com.example.data.CompanyConstants
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
 import com.example.data.LeaveType
+import com.example.data.OfficeLocationConfig
 import com.example.data.Payslip
 import com.example.data.RegularisationRequest
 import com.example.data.RegularisationStatus
@@ -95,6 +102,12 @@ import com.example.ui.theme.BronzePrimary
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavyElevated
 import com.example.ui.theme.StatusEmerald
+import com.example.util.DeviceLocationFix
+import com.example.util.GeofenceCheckResult
+import com.example.util.evaluateGeofence
+import com.example.util.fetchCurrentDeviceLocation
+import com.example.util.formatDistance
+import com.example.util.hasPreciseLocationPermission
 import com.example.util.isMondayWeeklyOff
 import com.example.util.isWithinOfficialHours
 import com.example.util.officialHoursStatusMessage
@@ -104,6 +117,7 @@ import com.example.util.formatCurrency
 import com.example.util.formatHours
 import com.example.util.todayDateKey
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.runtime.mutableIntStateOf
@@ -118,15 +132,19 @@ fun EmployeeHomeScreen(
     attendance: List<AttendanceRecord>,
     leaves: List<LeaveRequest>,
     payslips: List<Payslip>,
+    officeLocation: OfficeLocationConfig? = null,
     isBusy: Boolean,
-    onClockIn: (WorkLocation, String) -> Unit,
+    onClockIn: (WorkLocation, String, DeviceLocationFix?) -> Unit,
     onClockOut: (AttendanceRecord, String) -> Unit,
     onOpenLeaves: () -> Unit,
     onOpenPayslips: () -> Unit,
     onOpenAttendance: () -> Unit,
     onRequestRegularisation: (String) -> Unit = {},
+    onOpenOfficeSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val todayKey = todayDateKey()
     val todayRecord = attendance.firstOrNull { it.dateKey == todayKey }
     val monthPrefix = todayKey.take(7)
@@ -144,6 +162,61 @@ fun EmployeeHomeScreen(
     var showNoteDialog by remember { mutableStateOf(false) }
     var noteText by remember { mutableStateOf("") }
     var pendingClockAction by remember { mutableStateOf<String?>(null) }
+
+    val geofenceActive = officeLocation != null && officeLocation.isConfigured && officeLocation.enforceGeofence
+    var isCheckingGps by remember { mutableStateOf(false) }
+    var lastGpsFix by remember { mutableStateOf<DeviceLocationFix?>(null) }
+    var geofenceCheck by remember { mutableStateOf<GeofenceCheckResult?>(null) }
+    var gpsError by remember { mutableStateOf<String?>(null) }
+    var openDialogAfterGps by remember { mutableStateOf(false) }
+
+    fun verifyOfficeLocation(openClockInIfInside: Boolean) {
+        val cfg = officeLocation ?: return
+        if (!cfg.isConfigured) return
+        scope.launch {
+            isCheckingGps = true
+            gpsError = null
+            val res = fetchCurrentDeviceLocation(context)
+            res.onSuccess { fix ->
+                lastGpsFix = fix
+                val eval = evaluateGeofence(fix.latitude, fix.longitude, cfg)
+                geofenceCheck = eval
+                if (openClockInIfInside) {
+                    if (eval.isInside || !cfg.enforceGeofence) {
+                        noteText = todayRecord?.note.orEmpty()
+                        pendingClockAction = "IN"
+                        showNoteDialog = true
+                    } else {
+                        gpsError = eval.message
+                    }
+                }
+            }.onFailure { e ->
+                geofenceCheck = null
+                lastGpsFix = null
+                gpsError = e.message ?: "Unable to verify your location."
+            }
+            isCheckingGps = false
+            openDialogAfterGps = false
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val fineGranted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        if (fineGranted) {
+            verifyOfficeLocation(openClockInIfInside = openDialogAfterGps)
+        } else {
+            openDialogAfterGps = false
+            gpsError = "Allow Precise Location to verify you are inside the ${officeLocation?.radiusMeters?.toInt() ?: 200} m office circle."
+        }
+    }
+
+    LaunchedEffect(officeLocation?.latitude, officeLocation?.longitude, officeLocation?.radiusMeters, officeLocation?.enforceGeofence) {
+        if (geofenceActive && todayRecord == null && hasPreciseLocationPermission(context)) {
+            verifyOfficeLocation(openClockInIfInside = false)
+        }
+    }
 
     LaunchedEffect(Unit) {
         val tFmt = SimpleDateFormat("hh:mm:ss a", Locale.US)
@@ -254,6 +327,120 @@ fun EmployeeHomeScreen(
                             )
                         }
 
+                        // Office 200m Geofence status strip
+                        if (!isClockedIn && !shiftCompleted) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White.copy(alpha = 0.08f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    when {
+                                        !geofenceActive -> Color.White.copy(alpha = 0.16f)
+                                        geofenceCheck?.isInside == true -> Color(0xFF66D19E).copy(alpha = 0.55f)
+                                        geofenceCheck?.isInside == false || gpsError != null -> Color(0xFFFFB4A2).copy(alpha = 0.55f)
+                                        else -> BronzeLight.copy(alpha = 0.35f)
+                                    }
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (isCheckingGps) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = BronzeLight
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Outlined.MyLocation,
+                                            contentDescription = "Office location check",
+                                            tint = when {
+                                                !geofenceActive -> BronzeLight
+                                                geofenceCheck?.isInside == true -> Color(0xFF66D19E)
+                                                geofenceCheck?.isInside == false || gpsError != null -> Color(0xFFFFB4A2)
+                                                else -> BronzeLight
+                                            },
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = when {
+                                                officeLocation == null || !officeLocation.isConfigured ->
+                                                    "Office 200 m Circle Not Set"
+                                                !officeLocation.enforceGeofence ->
+                                                    "${officeLocation.officeName} (Geofence Paused)"
+                                                isCheckingGps ->
+                                                    "Checking GPS for ${officeLocation.radiusMeters.toInt()} m circle…"
+                                                geofenceCheck?.isInside == true ->
+                                                    "Inside Office Circle (${formatDistance(geofenceCheck!!.distanceMeters)} / ${officeLocation.radiusMeters.toInt()} m)"
+                                                geofenceCheck?.isInside == false ->
+                                                    "Outside Circle (${formatDistance(geofenceCheck!!.distanceMeters)} / ${officeLocation.radiusMeters.toInt()} m)"
+                                                else ->
+                                                    "Restricted to ${officeLocation.radiusMeters.toInt()} m around ${officeLocation.officeName}"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
+                                        )
+                                        val subText = when {
+                                            gpsError != null -> gpsError
+                                            officeLocation != null && officeLocation.isConfigured && officeLocation.officeAddress.isNotBlank() ->
+                                                officeLocation.officeAddress
+                                            officeLocation == null || !officeLocation.isConfigured ->
+                                                "Ask HR Admin to save the office address."
+                                            else -> null
+                                        }
+                                        if (!subText.isNullOrBlank()) {
+                                            Text(
+                                                text = subText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (gpsError != null) Color(0xFFFFD6A5) else Color.White.copy(alpha = 0.72f),
+                                                maxLines = 2
+                                            )
+                                        }
+                                    }
+                                    if (geofenceActive) {
+                                        TextButton(
+                                            enabled = !isCheckingGps,
+                                            onClick = {
+                                                if (hasPreciseLocationPermission(context)) {
+                                                    verifyOfficeLocation(openClockInIfInside = false)
+                                                } else {
+                                                    openDialogAfterGps = false
+                                                    locationPermissionLauncher.launch(
+                                                        arrayOf(
+                                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                                        )
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("refresh_gps_button")
+                                        ) {
+                                            Text(
+                                                text = if (hasPreciseLocationPermission(context)) "Check" else "Allow",
+                                                color = BronzeLight,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    } else if (onOpenOfficeSettings != null) {
+                                        TextButton(
+                                            onClick = onOpenOfficeSettings,
+                                            modifier = Modifier.testTag("home_setup_office_button")
+                                        ) {
+                                            Text("Set", color = BronzeLight, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if (!isClockedIn && !shiftCompleted) {
                             Text(
                                 text = "Select Work Mode",
@@ -341,11 +528,29 @@ fun EmployeeHomeScreen(
                             val clockActionAllowed = isClockedIn || withinOfficialHours
                             Button(
                                 onClick = {
-                                    noteText = todayRecord?.note.orEmpty()
-                                    pendingClockAction = if (isClockedIn) "OUT" else "IN"
-                                    showNoteDialog = true
+                                    if (isClockedIn) {
+                                        noteText = todayRecord?.note.orEmpty()
+                                        pendingClockAction = "OUT"
+                                        showNoteDialog = true
+                                    } else if (geofenceActive) {
+                                        if (!hasPreciseLocationPermission(context)) {
+                                            openDialogAfterGps = true
+                                            locationPermissionLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                                )
+                                            )
+                                        } else {
+                                            verifyOfficeLocation(openClockInIfInside = true)
+                                        }
+                                    } else {
+                                        noteText = todayRecord?.note.orEmpty()
+                                        pendingClockAction = "IN"
+                                        showNoteDialog = true
+                                    }
                                 },
-                                enabled = !isBusy && clockActionAllowed,
+                                enabled = !isBusy && !isCheckingGps && clockActionAllowed,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(52.dp)
@@ -367,6 +572,8 @@ fun EmployeeHomeScreen(
                                 Text(
                                     text = when {
                                         isClockedIn -> "Mark Logout (Clock Out)"
+                                        isCheckingGps -> "Verifying Office Location…"
+                                        withinOfficialHours && geofenceActive -> "Verify GPS & Mark Login"
                                         withinOfficialHours -> "Mark Login (Clock In)"
                                         else -> "Login Closed (${CompanyConstants.SHIFT_HOURS_LABEL})"
                                     },
@@ -374,7 +581,7 @@ fun EmployeeHomeScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            if (!isClockedIn && !withinOfficialHours) {
+                            if (!isClockedIn && (!withinOfficialHours || geofenceCheck?.isInside == false || gpsError != null)) {
                                 OutlinedButton(
                                     onClick = { onRequestRegularisation(todayKey) },
                                     enabled = !isBusy,
@@ -386,7 +593,11 @@ fun EmployeeHomeScreen(
                                     border = BorderStroke(1.dp, BronzeLight)
                                 ) {
                                     Text(
-                                        text = "Missed Login? Request Regularisation",
+                                        text = if (geofenceCheck?.isInside == false) {
+                                            "Away on Site? Request Regularisation"
+                                        } else {
+                                            "Missed Login? Request Regularisation"
+                                        },
                                         color = BronzeLight,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -520,7 +731,12 @@ fun EmployeeHomeScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = if (isClockInAction) {
-                            "Marking login from ${selectedLocation.label}."
+                            val dist = geofenceCheck?.distanceMeters
+                            if (geofenceActive && dist != null) {
+                                "Verified ${formatDistance(dist)} from ${officeLocation?.officeName ?: "office"}. Marking login (${selectedLocation.label})."
+                            } else {
+                                "Marking login from ${selectedLocation.label}."
+                            }
                         } else {
                             "Ending today's shift and calculating hours worked."
                         },
@@ -541,7 +757,7 @@ fun EmployeeHomeScreen(
                     onClick = {
                         showNoteDialog = false
                         if (isClockInAction) {
-                            onClockIn(selectedLocation, noteText)
+                            onClockIn(selectedLocation, noteText, lastGpsFix)
                         } else if (todayRecord != null) {
                             onClockOut(todayRecord, noteText)
                         }
@@ -805,6 +1021,13 @@ fun AttendanceRecordCard(
                 MiniInfoColumn(
                     "HOURS",
                     if (record.hoursWorked > 0) formatHours(record.hoursWorked) else "In progress"
+                )
+            }
+            if (record.distanceFromOfficeMeters != null) {
+                Text(
+                    text = "GPS verified • ${formatDistance(record.distanceFromOfficeMeters)} from office",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StatusEmerald
                 )
             }
             if (!record.note.isNullOrBlank()) {

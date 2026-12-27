@@ -62,6 +62,13 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
+      - name: Cache fallback debug keystore
+        id: cache-fallback-keystore
+        uses: actions/cache@v4
+        with:
+          path: .github-fallback-debug.keystore
+          key: shubhyog-fallback-debug-keystore-v1
+
       - name: Restore debug keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
@@ -72,11 +79,14 @@ jobs:
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > debug.keystore
             KEYSTORE_SOURCE="DEBUG_KEYSTORE_BASE64 secret"
+          elif [ -f .github-fallback-debug.keystore ]; then
+            cp .github-fallback-debug.keystore debug.keystore
+            KEYSTORE_SOURCE="cached fallback keystore (set DEBUG_KEYSTORE_BASE64 secret for permanent signing)"
           else
-            KEYSTORE_SOURCE="generated fallback keystore (add SHA-1 below to Firebase Console!)"
-            echo "::warning::debug.keystore.base64 not found! Generated a fallback keystore. Add its SHA-1 to Firebase Console or Google Sign-In will fail."
+            KEYSTORE_SOURCE="new generated fallback keystore (add SHA-1 below to Firebase Console, or set DEBUG_KEYSTORE_BASE64 secret)"
+            echo "::warning::debug.keystore.base64 and DEBUG_KEYSTORE_BASE64 secret not found! Generated a fallback keystore (cached for future runs). Add its SHA-1 to Firebase Console or Google Sign-In will fail."
             keytool -genkeypair -v \
-              -keystore debug.keystore \
+              -keystore .github-fallback-debug.keystore \
               -storepass android \
               -alias androiddebugkey \
               -keypass android \
@@ -84,6 +94,7 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+            cp .github-fallback-debug.keystore debug.keystore
           fi
 
           SHA_INFO="$(keytool -list -v -keystore debug.keystore -storepass android 2>&1 | grep -E 'SHA1:|SHA256:' || true)"

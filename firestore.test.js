@@ -389,3 +389,84 @@ test("Reporting manager assignment, regularisation workflow, and manager attenda
     updatedAt: later,
   }));
 });
+
+test("Office geofence settings RBAC and optional attendance GPS coordinates", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@shubhyog.com", email_verified: true }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  const validOffice = {
+    officeName: "Shubhyog Associates Head Office",
+    officeAddress: "Example Road, Pune",
+    latitude: 18.52043,
+    longitude: 73.85674,
+    radiusMeters: 200,
+    enforceGeofence: true,
+    updatedBy: ADMIN_UID,
+    updatedAt: now,
+  };
+
+  // Unauthenticated cannot read or write office location
+  await assertFails(unauthDb.collection("company_settings").doc("office_location").get());
+  await assertFails(unauthDb.collection("company_settings").doc("office_location").set(validOffice));
+
+  // Employee cannot configure or modify office geofence
+  await assertFails(aliceDb.collection("company_settings").doc("office_location").set({
+    ...validOffice,
+    updatedBy: ALICE_UID,
+  }));
+
+  // Admin rejects invalid radius (< 25m or > 5000m) and invalid coordinates
+  await assertFails(adminDb.collection("company_settings").doc("office_location").set({
+    ...validOffice,
+    radiusMeters: 10,
+  }));
+  await assertFails(adminDb.collection("company_settings").doc("office_location").set({
+    ...validOffice,
+    latitude: 120,
+  }));
+
+  // Admin can save valid 200m office geofence; signed-in employee can read it
+  await assertSucceeds(adminDb.collection("company_settings").doc("office_location").set(validOffice));
+  await assertSucceeds(aliceDb.collection("company_settings").doc("office_location").get());
+  await assertFails(aliceDb.collection("company_settings").doc("office_location").update({
+    enforceGeofence: false,
+    updatedAt: now,
+  }));
+
+  // Employee attendance with verified GPS fields succeeds; out-of-range coordinates fail
+  await assertSucceeds(aliceDb.collection("attendance").doc(`${ALICE_UID}_20261226`).set({
+    userId: ALICE_UID,
+    employeeName: "Alice Sharma",
+    department: "Architecture",
+    dateKey: "2026-12-26",
+    status: "PRESENT",
+    workLocation: "HEAD_OFFICE",
+    clockInTime: now,
+    clockInDisplay: "10:00 AM",
+    hoursWorked: 0,
+    checkInLatitude: 18.5209,
+    checkInLongitude: 73.8569,
+    distanceFromOfficeMeters: 54.8,
+    createdAt: now,
+    updatedAt: now,
+  }));
+  await assertFails(aliceDb.collection("attendance").doc(`${ALICE_UID}_20261227`).set({
+    userId: ALICE_UID,
+    employeeName: "Alice Sharma",
+    department: "Architecture",
+    dateKey: "2026-12-27",
+    status: "PRESENT",
+    workLocation: "HEAD_OFFICE",
+    clockInTime: now,
+    clockInDisplay: "10:00 AM",
+    hoursWorked: 0,
+    checkInLatitude: 95.0,
+    checkInLongitude: 73.8569,
+    distanceFromOfficeMeters: 54.8,
+    createdAt: now,
+    updatedAt: now,
+  }));
+});
+

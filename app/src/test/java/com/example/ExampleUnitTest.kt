@@ -4,17 +4,23 @@ import com.example.data.AttendanceStatus
 import com.example.data.LeaveStatus
 import com.example.data.LeaveType
 import com.example.data.NotificationCategory
+import com.example.data.OfficeLocationConfig
 import com.example.data.PaymentStatus
 import com.example.data.RegularisationStatus
 import com.example.data.UserRole
 import com.example.data.WorkLocation
+import com.example.util.calculateDistanceMeters
 import com.example.util.calculateHoursBetweenTimes
 import com.example.util.daysBetweenInclusive
+import com.example.util.evaluateGeofence
+import com.example.util.formatDistance
 import com.example.util.formatHours
 import com.example.util.isWithinOfficialHours
+import com.example.util.parseCoordinatesInput
 import com.example.util.workingDaysBetweenInclusive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Calendar
@@ -78,5 +84,50 @@ class ExampleUnitTest {
         assertEquals(9.0, calculateHoursBetweenTimes("2026-12-24", "10:00 AM", "07:00 PM"), 0.001)
         assertEquals(0.0, calculateHoursBetweenTimes("2026-12-24", "07:00 PM", "10:00 AM"), 0.001)
         assertEquals(0.0, calculateHoursBetweenTimes("2026-12-24", "10:00 AM", null), 0.001)
+    }
+
+    @Test
+    fun officeGeofence_distanceEvaluationAndCoordinateParsing() {
+        val defaultOffice = OfficeLocationConfig.defaultOffice()
+        assertTrue(defaultOffice.isConfigured)
+        assertTrue(defaultOffice.enforceGeofence)
+        assertEquals(200.0, defaultOffice.radiusMeters, 0.001)
+        assertEquals(18.608812, defaultOffice.latitude, 0.00001)
+        assertEquals(73.751938, defaultOffice.longitude, 0.00001)
+
+        val office = OfficeLocationConfig(
+            officeName = "Head Office",
+            latitude = 18.52043,
+            longitude = 73.85674,
+            radiusMeters = 200.0,
+            enforceGeofence = true
+        )
+        assertTrue(office.isConfigured)
+
+        // ~111 m north => inside 200 m circle
+        val inside = evaluateGeofence(18.52143, 73.85674, office)
+        assertTrue(inside.isInside)
+        assertEquals(111.2, calculateDistanceMeters(18.52043, 73.85674, 18.52143, 73.85674), 1.5)
+
+        // ~333 m north => outside 200 m circle
+        val outside = evaluateGeofence(18.52343, 73.85674, office)
+        assertFalse(outside.isInside)
+
+        assertEquals("85 m", formatDistance(84.7))
+        assertEquals("1.25 km", formatDistance(1250.0))
+
+        // Direct coordinates & Google Maps URLs
+        val direct = parseCoordinatesInput("18.52043, 73.85674")
+        assertEquals(18.52043, direct?.first ?: 0.0, 0.00001)
+        assertEquals(73.85674, direct?.second ?: 0.0, 0.00001)
+
+        val mapsUrl = parseCoordinatesInput("https://www.google.com/maps/place/Office/@18.52043,73.85674,17z")
+        assertEquals(18.52043, mapsUrl?.first ?: 0.0, 0.00001)
+        assertEquals(73.85674, mapsUrl?.second ?: 0.0, 0.00001)
+
+        val queryUrl = parseCoordinatesInput("https://maps.google.com/?q=18.52043,73.85674")
+        assertEquals(18.52043, queryUrl?.first ?: 0.0, 0.00001)
+        assertNull(parseCoordinatesInput("0, 0"))
+        assertNull(parseCoordinatesInput("just a street name"))
     }
 }

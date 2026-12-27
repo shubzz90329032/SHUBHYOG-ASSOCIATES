@@ -105,7 +105,21 @@ service cloud.firestore {
              isValidOptionalString(data, 'clockOutDisplay', 30) &&
              data.hoursWorked is number && data.hoursWorked >= 0 && data.hoursWorked <= 24 &&
              isValidOptionalString(data, 'note', 300) &&
+             (!('checkInLatitude' in data) || (data.checkInLatitude is number && data.checkInLatitude >= -90 && data.checkInLatitude <= 90)) &&
+             (!('checkInLongitude' in data) || (data.checkInLongitude is number && data.checkInLongitude >= -180 && data.checkInLongitude <= 180)) &&
+             (!('distanceFromOfficeMeters' in data) || (data.distanceFromOfficeMeters is number && data.distanceFromOfficeMeters >= 0 && data.distanceFromOfficeMeters <= 20000000)) &&
              isValidTimestampBound(data.createdAt) &&
+             isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidOfficeLocationConfig(data) {
+      return data.officeName is string && data.officeName.size() >= 1 && data.officeName.size() <= 120 &&
+             data.officeAddress is string && data.officeAddress.size() <= 300 &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             data.radiusMeters is number && data.radiusMeters >= 25 && data.radiusMeters <= 5000 &&
+             data.enforceGeofence is bool &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
              isValidTimestampBound(data.updatedAt);
     }
 
@@ -194,6 +208,25 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(adminUid) && adminUid != request.auth.uid;
     }
 
+    // --- 1B. COMPANY SETTINGS (Office Geofence Config: signed-in read, Admin write-only) ---
+    match /company_settings/{settingId} {
+      allow get: if isSignedIn() && isValidId(settingId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+                               settingId == 'office_location' &&
+                               isValidOfficeLocationConfig(incoming()) &&
+                               incoming().updatedBy == request.auth.uid &&
+                               incoming().keys().hasAll([
+                                 'officeName', 'officeAddress', 'latitude', 'longitude',
+                                 'radiusMeters', 'enforceGeofence', 'updatedBy', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'officeName', 'officeAddress', 'latitude', 'longitude',
+                                 'radiusMeters', 'enforceGeofence', 'updatedBy', 'updatedAt'
+                               ]);
+      allow delete: if isAdmin() && settingId == 'office_location';
+    }
+
     // --- 2. USERS (PII isolated to owner or HR Admin) ---
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -266,7 +299,9 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'employeeName', 'department', 'dateKey', 'status',
                          'workLocation', 'clockInTime', 'clockOutTime', 'clockInDisplay',
-                         'clockOutDisplay', 'hoursWorked', 'note', 'createdAt', 'updatedAt'
+                         'clockOutDisplay', 'hoursWorked', 'note',
+                         'checkInLatitude', 'checkInLongitude', 'distanceFromOfficeMeters',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        (incoming().userId == request.auth.uid || isAdmin() || isReportingManagerOf(incoming().userId));
 

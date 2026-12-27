@@ -9,6 +9,7 @@ import com.example.data.CompanyConstants
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
 import com.example.data.LeaveType
+import com.example.data.OfficeLocationConfig
 import com.example.data.PaymentStatus
 import com.example.data.Payslip
 import com.example.data.RegularisationRequest
@@ -20,6 +21,7 @@ import com.example.data.UserProfile
 import com.example.data.UserRole
 import com.example.data.WorkLocation
 import com.example.data.friendlyErrorMessage
+import com.example.util.DeviceLocationFix
 import com.example.util.todayDateKey
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -131,6 +133,10 @@ class ShubhyogViewModel(
     private val isAdminFlow: Flow<Boolean> = currentProfile
         .map { it?.hasAdminAccess == true }
         .distinctUntilChanged()
+
+    val officeLocationState: StateFlow<UiState<OfficeLocationConfig?>> =
+        repository.observeOfficeLocationConfig(currentUserId)
+            .toUiState("Failed to load office location settings")
 
     val myAttendanceState: StateFlow<UiState<List<AttendanceRecord>>> =
         repository.observeMyAttendance(currentUserId)
@@ -292,10 +298,32 @@ class ShubhyogViewModel(
         }
     }
 
-    fun clockIn(location: WorkLocation, note: String) {
+    fun clockIn(location: WorkLocation, note: String, verifiedFix: DeviceLocationFix? = null) {
         val profile = currentProfile.value ?: return
+        val officeConfig = (officeLocationState.value as? UiState.Success)?.data
+            ?: OfficeLocationConfig.defaultOffice()
         runAction("Clocked in at ${location.label}") {
-            repository.clockIn(profile, location, note)
+            repository.clockIn(profile, location, note, verifiedFix, officeConfig)
+        }
+    }
+
+    fun saveOfficeLocation(
+        officeName: String,
+        officeAddress: String,
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Double,
+        enforceGeofence: Boolean
+    ) {
+        runAction("Office attendance circle saved (${radiusMeters.toInt()} m)") {
+            repository.saveOfficeLocationConfig(
+                officeName = officeName,
+                officeAddress = officeAddress,
+                latitude = latitude,
+                longitude = longitude,
+                radiusMeters = radiusMeters,
+                enforceGeofence = enforceGeofence
+            )
         }
     }
 

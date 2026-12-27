@@ -2,7 +2,9 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.util.DeviceLocationFix
 import com.example.util.calculateHoursBetweenTimes
+import com.example.util.evaluateGeofence
 import com.example.util.isWithinOfficialHours
 import com.example.util.parseDisplayTimeToDate
 import com.example.util.todayDateKey
@@ -538,10 +540,74 @@ class ShubhyogRepository(
         )
     }
 
+    // --- OFFICE GEOFENCE SETTINGS ---
+
+    fun observeOfficeLocationConfig(userId: String): Flow<OfficeLocationConfig?> = flow {
+        val path = "company_settings/${CompanyConstants.OFFICE_GEOFENCE_DOC_ID}"
+        emitAll(
+            db.collection("company_settings")
+                .document(CompanyConstants.OFFICE_GEOFENCE_DOC_ID)
+                .snapshots()
+                .map { snapshot ->
+                    updateSyncMetadata(snapshot.metadata.hasPendingWrites(), snapshot.metadata.isFromCache)
+                    if (!snapshot.exists()) OfficeLocationConfig.defaultOffice()
+                    else snapshot.toObject(
+                        OfficeLocationConfig::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ) ?: OfficeLocationConfig.defaultOffice()
+                }
+                .logFirestoreErrors(userId, OperationType.GET, path)
+        )
+    }
+
+    suspend fun saveOfficeLocationConfig(
+        officeName: String,
+        officeAddress: String,
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Double,
+        enforceGeofence: Boolean
+    ): Result<Unit> {
+        val path = "company_settings/${CompanyConstants.OFFICE_GEOFENCE_DOC_ID}"
+        return try {
+            val uid = requireUserId()
+            val cleanName = officeName.trim().take(120)
+            if (cleanName.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Office name is required."))
+            }
+            if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0 || (latitude == 0.0 && longitude == 0.0)) {
+                return Result.failure(IllegalArgumentException("Valid office latitude and longitude are required."))
+            }
+            val cleanRadius = radiusMeters.coerceIn(25.0, 5000.0)
+            val payload = mapOf(
+                "officeName" to cleanName,
+                "officeAddress" to officeAddress.trim().take(300),
+                "latitude" to latitude,
+                "longitude" to longitude,
+                "radiusMeters" to cleanRadius,
+                "enforceGeofence" to enforceGeofence,
+                "updatedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("company_settings")
+                .document(CompanyConstants.OFFICE_GEOFENCE_DOC_ID)
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun clockIn(
         profile: UserProfile,
         location: WorkLocation,
-        note: String?
+        note: String?,
+        verifiedFix: DeviceLocationFix? = null,
+        officeConfig: OfficeLocationConfig? = null
     ): Result<Unit> {
         val dateCompact = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
         val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -563,6 +629,39 @@ class ShubhyogRepository(
                 )
             }
 
+            var recordedLat: Double? = null
+            var recordedLng: Double? = null
+            var recordedDistance: Double? = null
+
+            if (officeConfig != null && officeConfig.enforceGeofence && officeConfig.isConfigured) {
+                if (verifiedFix == null) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "GPS verification is required to mark attendance within ${officeConfig.radiusMeters.toInt()} m of ${officeConfig.officeName}."
+                        )
+                    )
+                }
+                if (verifiedFix.isMock) {
+                    return Result.failure(
+                        IllegalStateException("Mock / spoofed GPS detected. Disable mock location apps to mark attendance.")
+                    )
+                }
+                val geofence = evaluateGeofence(verifiedFix.latitude, verifiedFix.longitude, officeConfig)
+                if (!geofence.isInside) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "${geofence.message} If you are on a site visit, submit a Regularisation request."
+                        )
+                    )
+                }
+                recordedLat = verifiedFix.latitude
+                recordedLng = verifiedFix.longitude
+                recordedDistance = geofence.distanceMeters
+            } else if (verifiedFix != null && !verifiedFix.isMock) {
+                recordedLat = verifiedFix.latitude
+                recordedLng = verifiedFix.longitude
+            }
+
             val cal = Calendar.getInstance().apply { time = now }
             val hour = cal.get(Calendar.HOUR_OF_DAY)
             val minute = cal.get(Calendar.MINUTE)
@@ -582,6 +681,9 @@ class ShubhyogRepository(
                 "clockInDisplay" to timeDisplay,
                 "hoursWorked" to 0.0,
                 "note" to note?.trim()?.takeIf { it.isNotEmpty() }?.take(300),
+                "checkInLatitude" to recordedLat,
+                "checkInLongitude" to recordedLng,
+                "distanceFromOfficeMeters" to recordedDistance,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
