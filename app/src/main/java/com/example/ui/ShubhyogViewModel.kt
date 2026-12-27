@@ -8,6 +8,8 @@ import com.example.data.AttendanceRecord
 import com.example.data.CompanyConstants
 import com.example.data.DocumentCategory
 import com.example.data.EmployeeDocument
+import com.example.data.Holiday
+import com.example.data.HolidayType
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
 import com.example.data.LeaveType
@@ -16,6 +18,8 @@ import com.example.data.PaymentStatus
 import com.example.data.Payslip
 import com.example.data.RegularisationRequest
 import com.example.data.RegularisationStatus
+import com.example.data.ResignationRequest
+import com.example.data.ResignationStatus
 import com.example.data.ShubhyogRepository
 import com.example.data.SyncSnapshotInfo
 import com.example.data.UiState
@@ -140,6 +144,10 @@ class ShubhyogViewModel(
         repository.observeOfficeLocationConfig(currentUserId)
             .toUiState("Failed to load office location settings")
 
+    val holidaysState: StateFlow<UiState<List<Holiday>>> =
+        repository.observeHolidays(currentUserId)
+            .toUiState("Failed to load holidays")
+
     val myAttendanceState: StateFlow<UiState<List<AttendanceRecord>>> =
         repository.observeMyAttendance(currentUserId)
             .toUiState("Failed to load attendance records")
@@ -163,6 +171,10 @@ class ShubhyogViewModel(
     val myDocumentsState: StateFlow<UiState<List<EmployeeDocument>>> =
         repository.observeMyDocuments(currentUserId)
             .toUiState("Failed to load documents")
+
+    val myResignationsState: StateFlow<UiState<List<ResignationRequest>>> =
+        repository.observeMyResignations(currentUserId)
+            .toUiState("Failed to load resignation status")
 
     val notificationsState: StateFlow<UiState<List<AppNotification>>> =
         isAdminFlow
@@ -224,6 +236,13 @@ class ShubhyogViewModel(
                 if (isAdmin) repository.observeAllDocuments(currentUserId) else flowOf(emptyList())
             }
             .toUiState("Failed to load uploaded documents")
+
+    val allResignationsState: StateFlow<UiState<List<ResignationRequest>>> =
+        isAdminFlow
+            .flatMapLatest { isAdmin ->
+                if (isAdmin) repository.observeAllResignations(currentUserId) else flowOf(emptyList())
+            }
+            .toUiState("Failed to load resignation requests")
 
     fun computeAnalytics(
         employees: List<UserProfile>,
@@ -598,6 +617,72 @@ class ShubhyogViewModel(
             }.onFailure { e ->
                 _feedback.emit(FeedbackEvent.Error(friendlyErrorMessage(e, "Failed to download document")))
             }
+        }
+    }
+
+    fun submitResignationRequest(
+        proposedLastWorkingDay: String,
+        reason: String,
+        handoverNotes: String
+    ) {
+        val profile = currentProfile.value ?: return
+        runAction("Resignation submitted to HR (1-month notice period)") {
+            repository.submitResignationRequest(
+                profile = profile,
+                proposedLastWorkingDay = proposedLastWorkingDay,
+                reason = reason,
+                handoverNotes = handoverNotes
+            )
+        }
+    }
+
+    fun withdrawResignationRequest(requestId: String) {
+        runAction("Resignation request withdrawn") {
+            repository.withdrawResignationRequest(requestId)
+        }
+    }
+
+    fun reviewResignationRequest(
+        request: ResignationRequest,
+        decision: ResignationStatus,
+        approvedLastWorkingDay: String?,
+        comment: String
+    ) {
+        val reviewer = currentProfile.value ?: return
+        val label = if (decision == ResignationStatus.APPROVED) "accepted" else "declined"
+        runAction("Resignation $label & employee notified") {
+            repository.reviewResignationRequest(
+                request = request,
+                decision = decision,
+                approvedLastWorkingDay = approvedLastWorkingDay,
+                comment = comment,
+                reviewerProfile = reviewer
+            )
+        }
+    }
+
+    fun saveHoliday(
+        existingHoliday: Holiday?,
+        name: String,
+        dateKey: String,
+        type: HolidayType,
+        description: String
+    ) {
+        val actionLabel = if (existingHoliday == null) "Holiday added: $name" else "Holiday updated: $name"
+        runAction(actionLabel) {
+            repository.saveHoliday(
+                existingHoliday = existingHoliday,
+                name = name,
+                dateKey = dateKey,
+                type = type,
+                description = description
+            )
+        }
+    }
+
+    fun deleteHoliday(holiday: Holiday) {
+        runAction("Removed holiday: ${holiday.name}") {
+            repository.deleteHoliday(holiday.id)
         }
     }
 

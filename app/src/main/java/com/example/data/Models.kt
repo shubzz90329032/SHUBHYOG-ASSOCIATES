@@ -112,6 +112,30 @@ enum class DocumentCategory(val label: String) {
     }
 }
 
+enum class ResignationStatus(val label: String) {
+    PENDING("Pending HR Review"),
+    APPROVED("Accepted (Serving Notice)"),
+    REJECTED("Declined"),
+    WITHDRAWN("Withdrawn");
+
+    companion object {
+        fun safeParse(raw: String?): ResignationStatus =
+            entries.firstOrNull { it.name == raw } ?: PENDING
+    }
+}
+
+enum class HolidayType(val label: String) {
+    FESTIVAL("Festival"),
+    NATIONAL("National"),
+    COMPANY("Company"),
+    RESTRICTED("Optional / Restricted");
+
+    companion object {
+        fun safeParse(raw: String?): HolidayType =
+            entries.firstOrNull { it.name == raw } ?: FESTIVAL
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
@@ -344,6 +368,55 @@ data class EmployeeDocument(
     val isCompanyWide: Boolean get() = userId == CompanyConstants.ALL_EMPLOYEES_DOC_TARGET
 }
 
+@Keep
+@IgnoreExtraProperties
+data class ResignationRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val employeeName: String = "",
+    val employeeCode: String = "",
+    val department: String = "",
+    val designation: String = "",
+    val resignationDate: String = "",
+    val minLastWorkingDay: String = "",
+    val proposedLastWorkingDay: String = "",
+    val approvedLastWorkingDay: String? = null,
+    val reason: String = "",
+    val handoverNotes: String? = null,
+    val reportingManagerId: String? = null,
+    val reportingManagerName: String? = null,
+    val status: String = "PENDING",
+    val managerComment: String? = null,
+    val reviewedBy: String? = null,
+    val reviewedByName: String? = null,
+    val reviewedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val parsedStatus: ResignationStatus get() = ResignationStatus.safeParse(status)
+
+    @get:Exclude
+    val effectiveLastWorkingDay: String
+        get() = approvedLastWorkingDay?.takeIf { it.isNotBlank() } ?: proposedLastWorkingDay
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Holiday(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val dateKey: String = "",
+    val type: String = "FESTIVAL",
+    val description: String? = null,
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val parsedType: HolidayType get() = HolidayType.safeParse(type)
+}
+
 object CompanyConstants {
     const val BOOTSTRAPPED_ADMIN_EMAIL = "admin.shubhyogassociates@gmail.com"
     const val ADMIN_GROUP_RECIPIENT = "ADMIN_GROUP"
@@ -363,6 +436,15 @@ object CompanyConstants {
     const val SHIFT_DURATION_HOURS = 9.0
     const val SHIFT_HOURS_LABEL = "10:00 AM – 7:00 PM"
     const val WEEKLY_OFF_LABEL = "Every Monday"
+    const val NOTICE_PERIOD_MONTHS = 1
+    const val NOTICE_PERIOD_LABEL = "1 Month Mandatory Notice Period"
+    const val MAX_LATE_DAYS_PER_MONTH = 4
+    const val TEA_BREAK_1_TIME = "11:00 AM"
+    const val TEA_BREAK_2_TIME = "4:00 PM"
+    const val TEA_BREAK_DURATION_MIN = 15
+    const val LUNCH_BREAK_TIME = "1:30 PM"
+    const val LUNCH_BREAK_DURATION_MIN = 30
+    const val REGULARISATION_CUTOFF_LABEL = "Before 1:00 PM on the last working day of every month"
     val DEPARTMENTS = listOf(
         "Management",
         "Architecture",

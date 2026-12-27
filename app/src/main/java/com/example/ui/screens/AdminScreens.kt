@@ -80,6 +80,8 @@ import com.example.data.PaymentStatus
 import com.example.data.Payslip
 import com.example.data.RegularisationRequest
 import com.example.data.RegularisationStatus
+import com.example.data.ResignationRequest
+import com.example.data.ResignationStatus
 import com.example.data.UserProfile
 import com.example.data.UserRole
 import com.example.ui.HrAnalyticsSummary
@@ -106,9 +108,12 @@ fun AdminAnalyticsScreen(
     attendance: List<AttendanceRecord>,
     leaves: List<LeaveRequest>,
     officeLocation: OfficeLocationConfig? = null,
+    upcomingHolidayCount: Int = 0,
     onOpenApprovals: () -> Unit,
     onOpenTeam: () -> Unit,
     onOpenOfficeSettings: () -> Unit = {},
+    onOpenHolidays: () -> Unit = {},
+    onOpenHrPolicies: () -> Unit = {},
     onExportFeedback: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -293,20 +298,38 @@ fun AdminAnalyticsScreen(
 
         // Quick Admin Actions
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                    onClick = onOpenApprovals,
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Approvals (${summary.pendingLeaves})")
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = onOpenApprovals,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Approvals (${summary.pendingLeaves})")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenTeam,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Manage Team")
+                    }
                 }
-                OutlinedButton(
-                    onClick = onOpenTeam,
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Manage Team")
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = onOpenHolidays,
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("admin_manage_holidays_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Holidays ($upcomingHolidayCount)")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenHrPolicies,
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("admin_hr_policies_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("HR Policies")
+                    }
                 }
             }
         }
@@ -317,21 +340,26 @@ fun AdminAnalyticsScreen(
 fun AdminApprovalsScreen(
     requests: List<LeaveRequest>,
     regularisations: List<RegularisationRequest>,
+    resignations: List<ResignationRequest> = emptyList(),
     employees: List<UserProfile>,
     isBusy: Boolean,
     onReview: (LeaveRequest, LeaveStatus, String, UserProfile?) -> Unit,
     onReviewRegularisation: (RegularisationRequest, RegularisationStatus, String) -> Unit,
+    onReviewResignation: (ResignationRequest, ResignationStatus, String?, String) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var filterStatus by remember { mutableStateOf<LeaveStatus?>(LeaveStatus.PENDING) }
     var regFilterStatus by remember { mutableStateOf<RegularisationStatus?>(RegularisationStatus.PENDING) }
+    var resignFilterStatus by remember { mutableStateOf<ResignationStatus?>(ResignationStatus.PENDING) }
     var activeReview by remember { mutableStateOf<Pair<LeaveRequest, LeaveStatus>?>(null) }
     var activeRegReview by remember { mutableStateOf<Pair<RegularisationRequest, RegularisationStatus>?>(null) }
+    var activeResignReview by remember { mutableStateOf<Pair<ResignationRequest, ResignationStatus>?>(null) }
     var commentText by remember { mutableStateOf("") }
 
     val pendingLeavesCount = requests.count { it.parsedStatus == LeaveStatus.PENDING }
     val pendingRegCount = regularisations.count { it.parsedStatus == RegularisationStatus.PENDING }
+    val pendingResignCount = resignations.count { it.parsedStatus == ResignationStatus.PENDING }
 
     val filtered = remember(requests, filterStatus) {
         if (filterStatus == null) requests else requests.filter { it.parsedStatus == filterStatus }
@@ -339,22 +367,94 @@ fun AdminApprovalsScreen(
     val filteredRegs = remember(regularisations, regFilterStatus) {
         if (regFilterStatus == null) regularisations else regularisations.filter { it.parsedStatus == regFilterStatus }
     }
+    val filteredResigns = remember(resignations, resignFilterStatus) {
+        if (resignFilterStatus == null) resignations else resignations.filter { it.parsedStatus == resignFilterStatus }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         SecondaryTabRow(selectedTabIndex = selectedTab) {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text("Leaves ($pendingLeavesCount)") }
+                text = { Text("Leaves ($pendingLeavesCount)", maxLines = 1) }
             )
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text("Regularisation ($pendingRegCount)") }
+                text = { Text("Regularise ($pendingRegCount)", maxLines = 1) }
+            )
+            Tab(
+                selected = selectedTab == 2,
+                onClick = { selectedTab = 2 },
+                text = { Text("Resign ($pendingResignCount)", maxLines = 1) },
+                modifier = Modifier.testTag("admin_tab_resignations")
             )
         }
 
-        if (selectedTab == 1) {
+        if (selectedTab == 2) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    SectionHeader(
+                        title = "Resignation Requests",
+                        subtitle = "$pendingResignCount pending • 1-month mandatory notice period"
+                    )
+                }
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            FilterChip(
+                                selected = resignFilterStatus == ResignationStatus.PENDING,
+                                onClick = { resignFilterStatus = ResignationStatus.PENDING },
+                                label = { Text("Pending ($pendingResignCount)") }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = resignFilterStatus == ResignationStatus.APPROVED,
+                                onClick = { resignFilterStatus = ResignationStatus.APPROVED },
+                                label = { Text("Accepted") }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = resignFilterStatus == ResignationStatus.REJECTED,
+                                onClick = { resignFilterStatus = ResignationStatus.REJECTED },
+                                label = { Text("Declined") }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = resignFilterStatus == null,
+                                onClick = { resignFilterStatus = null },
+                                label = { Text("All (${resignations.size})") }
+                            )
+                        }
+                    }
+                }
+                if (filteredResigns.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            icon = Icons.Outlined.PendingActions,
+                            title = "No resignation requests",
+                            message = "Employee resignation submissions with their 1-month notice period dates appear here for HR review."
+                        )
+                    }
+                } else {
+                    items(filteredResigns, key = { it.id.ifBlank { it.userId + it.resignationDate } }) { req ->
+                        ResignationRequestCard(
+                            request = req,
+                            isBusy = isBusy,
+                            onApprove = { activeResignReview = req to ResignationStatus.APPROVED },
+                            onDecline = { activeResignReview = req to ResignationStatus.REJECTED }
+                        )
+                    }
+                }
+            }
+        } else if (selectedTab == 1) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
@@ -573,6 +673,19 @@ fun AdminApprovalsScreen(
             onConfirm = { comment ->
                 activeRegReview = null
                 onReviewRegularisation(req, decision, comment)
+            }
+        )
+    }
+
+    activeResignReview?.let { (req, decision) ->
+        ResignationReviewDialog(
+            request = req,
+            decision = decision,
+            isBusy = isBusy,
+            onDismiss = { activeResignReview = null },
+            onConfirm = { approvedLwd, comment ->
+                activeResignReview = null
+                onReviewResignation(req, decision, approvedLwd, comment)
             }
         )
     }

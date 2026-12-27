@@ -80,12 +80,15 @@ import com.example.data.AppNotification
 import com.example.data.AttendanceRecord
 import com.example.data.CompanyConstants
 import com.example.data.EmployeeDocument
+import com.example.data.Holiday
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
 import com.example.data.OfficeLocationConfig
 import com.example.data.Payslip
 import com.example.data.RegularisationRequest
 import com.example.data.RegularisationStatus
+import com.example.data.ResignationRequest
+import com.example.data.ResignationStatus
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.signOutUser
@@ -128,11 +131,13 @@ fun AppRoot(
 
     val myAttendanceState by viewModel.myAttendanceState.collectAsStateWithLifecycle()
     val officeLocationState by viewModel.officeLocationState.collectAsStateWithLifecycle()
+    val holidaysState by viewModel.holidaysState.collectAsStateWithLifecycle()
     val myRegularisationsState by viewModel.myRegularisationsState.collectAsStateWithLifecycle()
     val managedRegularisationsState by viewModel.managedRegularisationsState.collectAsStateWithLifecycle()
     val myLeavesState by viewModel.myLeaveRequestsState.collectAsStateWithLifecycle()
     val myPayslipsState by viewModel.myPayslipsState.collectAsStateWithLifecycle()
     val myDocumentsState by viewModel.myDocumentsState.collectAsStateWithLifecycle()
+    val myResignationsState by viewModel.myResignationsState.collectAsStateWithLifecycle()
     val notificationsState by viewModel.notificationsState.collectAsStateWithLifecycle()
 
     val allEmployeesState by viewModel.allEmployeesState.collectAsStateWithLifecycle()
@@ -141,11 +146,14 @@ fun AppRoot(
     val allLeavesState by viewModel.allLeaveRequestsState.collectAsStateWithLifecycle()
     val allPayslipsState by viewModel.allPayslipsState.collectAsStateWithLifecycle()
     val allDocumentsState by viewModel.allDocumentsState.collectAsStateWithLifecycle()
+    val allResignationsState by viewModel.allResignationsState.collectAsStateWithLifecycle()
 
     val notifications = (notificationsState as? UiState.Success)?.data.orEmpty()
     val unreadCount = notifications.count { it.unread }
     var showNotificationsSheet by remember { mutableStateOf(false) }
     var showPrivacyPolicy by remember { mutableStateOf(false) }
+    var showHolidaysScreen by remember { mutableStateOf(false) }
+    var showHrPoliciesScreen by remember { mutableStateOf(false) }
     var showDeletionDialogFromPolicy by remember { mutableStateOf(false) }
     var showOfficeSettingsDialog by remember { mutableStateOf(false) }
     var regularisationInitialDate by remember { mutableStateOf<String?>(null) }
@@ -167,12 +175,16 @@ fun AppRoot(
 
     val profile = (profileState as? UiState.Success)?.data
     val officeLocation = (officeLocationState as? UiState.Success)?.data ?: OfficeLocationConfig.defaultOffice()
+    val holidays = (holidaysState as? UiState.Success)?.data.orEmpty()
+    val todayKey = remember { todayDateKey() }
+    val upcomingHolidayCount = remember(holidays, todayKey) { holidays.count { it.dateKey >= todayKey } }
     val myAttendance = (myAttendanceState as? UiState.Success)?.data.orEmpty()
     val myRegularisations = (myRegularisationsState as? UiState.Success)?.data.orEmpty()
     val managedRegularisations = (managedRegularisationsState as? UiState.Success)?.data.orEmpty()
     val myLeaves = (myLeavesState as? UiState.Success)?.data.orEmpty()
     val myPayslips = (myPayslipsState as? UiState.Success)?.data.orEmpty()
     val myDocuments = (myDocumentsState as? UiState.Success)?.data.orEmpty()
+    val myResignations = (myResignationsState as? UiState.Success)?.data.orEmpty()
 
     val employees = (allEmployeesState as? UiState.Success)?.data.orEmpty()
     val allAttendance = (allAttendanceState as? UiState.Success)?.data.orEmpty()
@@ -180,10 +192,12 @@ fun AppRoot(
     val allLeaves = (allLeavesState as? UiState.Success)?.data.orEmpty()
     val allPayslips = (allPayslipsState as? UiState.Success)?.data.orEmpty()
     val allDocuments = (allDocumentsState as? UiState.Success)?.data.orEmpty()
+    val allResignations = (allResignationsState as? UiState.Success)?.data.orEmpty()
 
     val isAdmin = profile?.hasAdminAccess == true
     val pendingApprovalCount = allLeaves.count { it.parsedStatus == LeaveStatus.PENDING } +
-        allRegularisations.count { it.parsedStatus == RegularisationStatus.PENDING }
+        allRegularisations.count { it.parsedStatus == RegularisationStatus.PENDING } +
+        allResignations.count { it.parsedStatus == ResignationStatus.PENDING }
     val pendingManagedRegCount = managedRegularisations.count { it.parsedStatus == RegularisationStatus.PENDING }
     val hasPendingDeletionRequest = remember(notifications, profile?.userId) {
         profile != null && notifications.any {
@@ -218,10 +232,37 @@ fun AppRoot(
     var adminPersonalSubTab by remember { mutableIntStateOf(0) }
 
     // Return to primary tab on system back press from secondary screens
-    if (currentTabId != activeTabs.first().id && !showPrivacyPolicy) {
+    if (currentTabId != activeTabs.first().id && !showPrivacyPolicy && !showHolidaysScreen && !showHrPoliciesScreen) {
         BackHandler {
             currentTabId = activeTabs.first().id
         }
+    }
+
+    if (showHolidaysScreen && profile != null) {
+        HolidaysScreen(
+            holidays = holidays,
+            isAdmin = isAdmin,
+            isBusy = isBusy,
+            onSaveHoliday = { existing, name, dateKey, type, desc ->
+                viewModel.saveHoliday(existing, name, dateKey, type, desc)
+            },
+            onDeleteHoliday = { holiday -> viewModel.deleteHoliday(holiday) },
+            onBack = { showHolidaysScreen = false }
+        )
+        return
+    }
+
+    if (showHrPoliciesScreen && profile != null) {
+        HrPoliciesScreen(
+            myAttendance = myAttendance,
+            upcomingHolidayCount = upcomingHolidayCount,
+            onOpenHolidays = {
+                showHrPoliciesScreen = false
+                showHolidaysScreen = true
+            },
+            onBack = { showHrPoliciesScreen = false }
+        )
+        return
     }
 
     if (showPrivacyPolicy) {
@@ -439,18 +480,22 @@ fun AppRoot(
                                 isAdmin = isAdmin,
                                 isBusy = isBusy,
                                 officeLocation = officeLocation,
+                                holidays = holidays,
+                                upcomingHolidayCount = upcomingHolidayCount,
                                 myAttendance = myAttendance,
                                 myRegularisations = myRegularisations,
                                 managedRegularisations = managedRegularisations,
                                 myLeaves = myLeaves,
                                 myPayslips = myPayslips,
                                 myDocuments = myDocuments,
+                                myResignations = myResignations,
                                 employees = employees,
                                 allAttendance = allAttendance,
                                 allRegularisations = allRegularisations,
                                 allLeaves = allLeaves,
                                 allPayslips = allPayslips,
                                 allDocuments = allDocuments,
+                                allResignations = allResignations,
                                 hasPendingDeletionRequest = hasPendingDeletionRequest,
                                 adminPersonalSubTab = adminPersonalSubTab,
                                 onAdminPersonalSubTabChange = { adminPersonalSubTab = it },
@@ -458,6 +503,8 @@ fun AppRoot(
                                 onNavigateTab = { currentTabId = it },
                                 onRequestRegularisation = { dateKey -> regularisationInitialDate = dateKey.ifBlank { todayDateKey() } },
                                 onOpenOfficeSettings = { showOfficeSettingsDialog = true },
+                                onOpenHolidays = { showHolidaysScreen = true },
+                                onOpenHrPolicies = { showHrPoliciesScreen = true },
                                 onOpenPrivacyPolicy = { showPrivacyPolicy = true },
                                 onSignOut = {
                                     signOutUser(credentialManager, scope)
@@ -513,18 +560,22 @@ private fun ScreenContentSwitch(
     isAdmin: Boolean,
     isBusy: Boolean,
     officeLocation: OfficeLocationConfig?,
+    holidays: List<Holiday>,
+    upcomingHolidayCount: Int,
     myAttendance: List<AttendanceRecord>,
     myRegularisations: List<RegularisationRequest>,
     managedRegularisations: List<RegularisationRequest>,
     myLeaves: List<LeaveRequest>,
     myPayslips: List<Payslip>,
     myDocuments: List<EmployeeDocument>,
+    myResignations: List<ResignationRequest>,
     employees: List<UserProfile>,
     allAttendance: List<AttendanceRecord>,
     allRegularisations: List<RegularisationRequest>,
     allLeaves: List<LeaveRequest>,
     allPayslips: List<Payslip>,
     allDocuments: List<EmployeeDocument>,
+    allResignations: List<ResignationRequest>,
     hasPendingDeletionRequest: Boolean,
     adminPersonalSubTab: Int,
     onAdminPersonalSubTabChange: (Int) -> Unit,
@@ -532,6 +583,8 @@ private fun ScreenContentSwitch(
     onNavigateTab: (String) -> Unit,
     onRequestRegularisation: (String) -> Unit,
     onOpenOfficeSettings: () -> Unit,
+    onOpenHolidays: () -> Unit,
+    onOpenHrPolicies: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
@@ -562,9 +615,12 @@ private fun ScreenContentSwitch(
                 attendance = allAttendance,
                 leaves = allLeaves,
                 officeLocation = officeLocation,
+                upcomingHolidayCount = upcomingHolidayCount,
                 onOpenApprovals = { onNavigateTab("approvals") },
                 onOpenTeam = { onNavigateTab("team") },
                 onOpenOfficeSettings = onOpenOfficeSettings,
+                onOpenHolidays = onOpenHolidays,
+                onOpenHrPolicies = onOpenHrPolicies,
                 onExportFeedback = { msg, err -> viewModel.showMessage(msg, err) },
                 modifier = modifier
             )
@@ -573,6 +629,7 @@ private fun ScreenContentSwitch(
             AdminApprovalsScreen(
                 requests = allLeaves,
                 regularisations = allRegularisations,
+                resignations = allResignations,
                 employees = employees,
                 isBusy = isBusy,
                 onReview = { req, decision, comment, empProfile ->
@@ -580,6 +637,9 @@ private fun ScreenContentSwitch(
                 },
                 onReviewRegularisation = { req, decision, comment ->
                     viewModel.reviewRegularisationRequest(req, decision, comment)
+                },
+                onReviewResignation = { req, decision, approvedLwd, comment ->
+                    viewModel.reviewResignationRequest(req, decision, approvedLwd, comment)
                 },
                 modifier = modifier
             )
@@ -722,12 +782,22 @@ private fun ScreenContentSwitch(
         "profile" -> ProfileScreen(
             profile = profile,
             officeLocation = officeLocation,
+            holidays = holidays,
+            myResignations = myResignations,
             isBusy = isBusy,
             hasPendingDeletionRequest = hasPendingDeletionRequest,
             onUpdateProfile = { name, phone, addr, emg ->
                 viewModel.updateMyProfile(name, phone, addr, emg)
             },
             onOpenOfficeSettings = if (isAdmin) onOpenOfficeSettings else null,
+            onOpenHolidays = onOpenHolidays,
+            onOpenHrPolicies = onOpenHrPolicies,
+            onSubmitResignation = { lwd, reason, handover ->
+                viewModel.submitResignationRequest(lwd, reason, handover)
+            },
+            onWithdrawResignation = { id ->
+                viewModel.withdrawResignationRequest(id)
+            },
             onOpenPrivacyPolicy = onOpenPrivacyPolicy,
             onRequestAccountDeletion = { reason ->
                 viewModel.requestAccountDeletion(reason)

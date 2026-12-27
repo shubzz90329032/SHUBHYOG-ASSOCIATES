@@ -27,10 +27,12 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Celebration
 import androidx.compose.material.icons.outlined.ContactPhone
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Logout
@@ -69,7 +71,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CompanyConstants
+import com.example.data.Holiday
 import com.example.data.OfficeLocationConfig
+import com.example.data.ResignationRequest
 import com.example.data.UserProfile
 import com.example.ui.components.StatusChip
 import com.example.ui.components.StatusTone
@@ -78,16 +82,24 @@ import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavyElevated
 import com.example.ui.theme.StatusCrimson
 import com.example.util.formatCurrency
+import com.example.util.formatNoticeDateReadable
+import com.example.util.todayDateKey
 import java.util.Locale
 
 @Composable
 fun ProfileScreen(
     profile: UserProfile,
     officeLocation: OfficeLocationConfig? = null,
+    holidays: List<Holiday> = emptyList(),
+    myResignations: List<ResignationRequest> = emptyList(),
     isBusy: Boolean,
     hasPendingDeletionRequest: Boolean,
     onUpdateProfile: (String, String, String, String) -> Unit,
     onOpenOfficeSettings: (() -> Unit)? = null,
+    onOpenHolidays: () -> Unit = {},
+    onOpenHrPolicies: () -> Unit = {},
+    onSubmitResignation: (String, String, String) -> Unit = { _, _, _ -> },
+    onWithdrawResignation: (String) -> Unit = {},
     onOpenPrivacyPolicy: () -> Unit,
     onRequestAccountDeletion: (String) -> Unit,
     onSignOut: () -> Unit,
@@ -295,6 +307,63 @@ fun ProfileScreen(
                     )
                 }
             }
+        }
+
+        // Company Holidays & Official HR Policies Card
+        item {
+            val todayKey = remember { todayDateKey() }
+            val nextHoliday = remember(holidays, todayKey) {
+                holidays.firstOrNull { it.dateKey >= todayKey }
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Holidays & HR Policies",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                    ProfileActionRow(
+                        icon = Icons.Outlined.Celebration,
+                        title = "Festival & Company Holidays",
+                        subtitle = if (nextHoliday != null) {
+                            "Next: ${nextHoliday.name} (${formatNoticeDateReadable(nextHoliday.dateKey)})"
+                        } else if (profile.hasAdminAccess) {
+                            "Add or edit festival holidays anytime"
+                        } else {
+                            "View upcoming festival & company holidays"
+                        },
+                        trailingBadge = if (profile.hasAdminAccess) "MANAGE" else null,
+                        testTag = "open_holidays_row",
+                        onClick = onOpenHolidays
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    ProfileActionRow(
+                        icon = Icons.Outlined.Gavel,
+                        title = "Official HR Policies",
+                        subtitle = "1-mo notice • Max 4 late/mo • Tea & lunch breaks • Regularisation",
+                        testTag = "open_hr_policies_row",
+                        onClick = onOpenHrPolicies
+                    )
+                }
+            }
+        }
+
+        // Resignation & 1-Month Notice Period Card
+        item {
+            ResignationProfileSectionCard(
+                myResignations = myResignations,
+                isBusy = isBusy,
+                onSubmitResignation = onSubmitResignation,
+                onWithdrawResignation = onWithdrawResignation
+            )
         }
 
         // Privacy & Account Card

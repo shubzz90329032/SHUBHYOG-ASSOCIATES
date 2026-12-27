@@ -192,6 +192,49 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "employeeName", "category", "title", "fileName", "mimeType", "sizeBytes", "chunkCount", "uploadedBy", "uploadedByName", "createdAt", "updatedAt"]
+    },
+    "ResignationRequest": {
+      "title": "ResignationRequest",
+      "description": "Employee resignation submission enforcing a mandatory 1-month notice period with HR Admin approval and withdrawal support.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "employeeCode": { "type": "string" },
+        "department": { "type": "string" },
+        "designation": { "type": "string" },
+        "resignationDate": { "type": "string", "description": "Submission date YYYY-MM-DD." },
+        "minLastWorkingDay": { "type": "string", "description": "Earliest allowed last working day (resignationDate + 1 calendar month)." },
+        "proposedLastWorkingDay": { "type": "string", "description": "Employee proposed last working day (>= minLastWorkingDay)." },
+        "approvedLastWorkingDay": { "type": "string", "description": "Optional HR-confirmed final exit date YYYY-MM-DD." },
+        "reason": { "type": "string" },
+        "handoverNotes": { "type": "string" },
+        "reportingManagerId": { "type": "string" },
+        "reportingManagerName": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "WITHDRAWN"] },
+        "managerComment": { "type": "string" },
+        "reviewedBy": { "type": "string" },
+        "reviewedByName": { "type": "string" },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "employeeName", "employeeCode", "department", "designation", "resignationDate", "minLastWorkingDay", "proposedLastWorkingDay", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "Holiday": {
+      "title": "Holiday",
+      "description": "Company and festival holiday calendar entry managed by HR Admin and readable by all signed-in staff.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Holiday or festival name (e.g., Diwali, Gudi Padwa)." },
+        "dateKey": { "type": "string", "description": "Calendar date in YYYY-MM-DD format." },
+        "type": { "type": "string", "enum": ["FESTIVAL", "NATIONAL", "COMPANY", "RESTRICTED"] },
+        "description": { "type": "string", "description": "Optional note or greeting shown to employees." },
+        "createdBy": { "type": "string", "description": "HR Admin UID who created the holiday." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "dateKey", "type", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -226,6 +269,14 @@
     "/employee_documents/{docId}": {
       "schema": { "$ref": "#/entities/EmployeeDocument" },
       "description": "HR-uploaded documents with chunked binary payload in chunks subcollection."
+    },
+    "/resignation_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/ResignationRequest" },
+      "description": "Employee resignation requests enforcing a mandatory 1-month notice period."
+    },
+    "/holidays/{holidayId}": {
+      "schema": { "$ref": "#/entities/Holiday" },
+      "description": "Festival and company holidays managed by HR Admin."
     },
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },

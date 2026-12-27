@@ -4,10 +4,13 @@ import android.content.Context
 import com.example.R
 import com.example.util.ALLOWED_DOCUMENT_MIME_TYPES
 import com.example.util.DeviceLocationFix
+import com.example.util.addOneCalendarMonth
 import com.example.util.calculateHoursBetweenTimes
 import com.example.util.decodeDocumentChunksToBytes
 import com.example.util.encodeDocumentBytesToChunks
 import com.example.util.evaluateGeofence
+import com.example.util.isNoticePeriodSatisfied
+import com.example.util.isValidDateKey
 import com.example.util.isWithinOfficialHours
 import com.example.util.parseDisplayTimeToDate
 import com.example.util.sanitizeDocumentFileName
@@ -1606,6 +1609,288 @@ class ShubhyogRepository(
             chunksSnap.documents.forEach { batch.delete(it.reference) }
             batch.delete(docRef)
             batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- RESIGNATION REQUESTS (1-Month Mandatory Notice Period Rule) ---
+
+    fun observeMyResignations(userId: String): Flow<List<ResignationRequest>> = flow {
+        val path = "resignation_requests"
+        emitAll(
+            db.collection("resignation_requests")
+                .whereEqualTo("userId", userId)
+                .snapshots()
+                .map { snapshot ->
+                    updateSyncMetadata(snapshot.metadata.hasPendingWrites(), snapshot.metadata.isFromCache)
+                    snapshot.toObjects(ResignationRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(userId, OperationType.LIST, path)
+        )
+    }
+
+    fun observeAllResignations(adminUid: String): Flow<List<ResignationRequest>> = flow {
+        val path = "resignation_requests"
+        emitAll(
+            db.collection("resignation_requests")
+                .snapshots()
+                .map { snapshot ->
+                    updateSyncMetadata(snapshot.metadata.hasPendingWrites(), snapshot.metadata.isFromCache)
+                    snapshot.toObjects(ResignationRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(adminUid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun submitResignationRequest(
+        profile: UserProfile,
+        proposedLastWorkingDay: String,
+        reason: String,
+        handoverNotes: String?
+    ): Result<Unit> {
+        val path = "resignation_requests"
+        return try {
+            val uid = requireUserId()
+            check(uid == profile.userId) { "Session mismatch." }
+
+            val resignationDate = todayDateKey()
+            val minLwd = addOneCalendarMonth(resignationDate)
+            val cleanProposed = proposedLastWorkingDay.trim()
+            require(isValidDateKey(cleanProposed)) { "Enter a valid last working day (YYYY-MM-DD)." }
+            require(isNoticePeriodSatisfied(resignationDate, cleanProposed)) {
+                "Mandatory 1-month notice period applies. Earliest last working day is $minLwd."
+            }
+            val cleanReason = reason.trim()
+            require(cleanReason.length in 5..500) { "Please provide a brief reason (5–500 characters)." }
+            val cleanHandover = handoverNotes?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
+            val mgrId = profile.reportingManagerId?.trim()?.takeIf { it.isNotEmpty() && it != uid }?.take(128)
+            val mgrName = if (mgrId != null) profile.reportingManagerName?.trim()?.takeIf { it.isNotEmpty() }?.take(100) else null
+
+            val batch = db.batch()
+            val reqRef = db.collection("resignation_requests").document()
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "employeeName" to profile.fullName.ifBlank { "Team Member" }.take(100),
+                "employeeCode" to profile.employeeCode.ifBlank { "SA-EMP" }.take(32),
+                "department" to profile.department.ifBlank { "Operations" }.take(80),
+                "designation" to profile.designation.ifBlank { "Associate" }.take(80),
+                "resignationDate" to resignationDate,
+                "minLastWorkingDay" to minLwd,
+                "proposedLastWorkingDay" to cleanProposed,
+                "reason" to cleanReason,
+                "handoverNotes" to cleanHandover,
+                "reportingManagerId" to mgrId,
+                "reportingManagerName" to mgrName,
+                "status" to "PENDING",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            batch.set(reqRef, payload)
+
+            val adminNotifRef = db.collection("notifications").document()
+            batch.set(
+                adminNotifRef,
+                mapOf(
+                    "recipientUid" to CompanyConstants.ADMIN_GROUP_RECIPIENT,
+                    "targetRole" to "ADMIN",
+                    "senderName" to profile.fullName.ifBlank { "Employee" }.take(100),
+                    "title" to "Resignation Submitted",
+                    "message" to "${profile.fullName} (${profile.employeeCode}) submitted a resignation. Proposed LWD: $cleanProposed (1-month notice min: $minLwd).".take(500),
+                    "category" to "SYSTEM",
+                    "readState" to "UNREAD",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            if (mgrId != null && !mgrId.startsWith("pre_")) {
+                val mgrNotifRef = db.collection("notifications").document()
+                batch.set(
+                    mgrNotifRef,
+                    mapOf(
+                        "recipientUid" to mgrId,
+                        "targetRole" to "USER",
+                        "senderName" to profile.fullName.ifBlank { "Employee" }.take(100),
+                        "title" to "Team Member Resignation Notice",
+                        "message" to "${profile.fullName} submitted a resignation with proposed last working day $cleanProposed (1-month notice).".take(500),
+                        "category" to "SYSTEM",
+                        "readState" to "UNREAD",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun withdrawResignationRequest(requestId: String): Result<Unit> {
+        val path = "resignation_requests/$requestId"
+        return try {
+            requireUserId()
+            require(requestId.isNotBlank()) { "Invalid resignation ID." }
+            db.collection("resignation_requests").document(requestId).update(
+                mapOf(
+                    "status" to "WITHDRAWN",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reviewResignationRequest(
+        request: ResignationRequest,
+        decision: ResignationStatus,
+        approvedLastWorkingDay: String?,
+        comment: String,
+        reviewerProfile: UserProfile
+    ): Result<Unit> {
+        val path = "resignation_requests/${request.id}"
+        return try {
+            val adminUid = requireUserId()
+            require(decision == ResignationStatus.APPROVED || decision == ResignationStatus.REJECTED) {
+                "Decision must be Accepted or Declined."
+            }
+            val cleanComment = comment.trim().take(500)
+            val finalLwd = approvedLastWorkingDay?.trim()?.takeIf { it.isNotEmpty() }
+            if (decision == ResignationStatus.APPROVED && finalLwd != null) {
+                require(isValidDateKey(finalLwd)) { "Final last working day must be YYYY-MM-DD." }
+                require(finalLwd >= request.minLastWorkingDay) {
+                    "Last working day must satisfy the 1-month notice period (on or after ${request.minLastWorkingDay})."
+                }
+            }
+
+            val batch = db.batch()
+            val reqRef = db.collection("resignation_requests").document(request.id)
+            val updates = mutableMapOf<String, Any?>(
+                "status" to decision.name,
+                "approvedLastWorkingDay" to if (decision == ResignationStatus.APPROVED) (finalLwd ?: request.proposedLastWorkingDay) else null,
+                "managerComment" to cleanComment.takeIf { it.isNotEmpty() },
+                "reviewedBy" to adminUid,
+                "reviewedByName" to reviewerProfile.fullName.ifBlank { "HR Admin" }.take(100),
+                "reviewedAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            batch.update(reqRef, updates)
+
+            val notifRef = db.collection("notifications").document()
+            val statusWord = if (decision == ResignationStatus.APPROVED) "Accepted" else "Declined"
+            val exitInfo = if (decision == ResignationStatus.APPROVED) " Final last working day: ${finalLwd ?: request.proposedLastWorkingDay}." else ""
+            val commentSuffix = if (cleanComment.isNotEmpty()) " — \"${cleanComment.take(120)}\"" else ""
+            batch.set(
+                notifRef,
+                mapOf(
+                    "recipientUid" to request.userId,
+                    "targetRole" to "USER",
+                    "senderName" to reviewerProfile.fullName.ifBlank { "HR Admin" }.take(100),
+                    "title" to "Resignation $statusWord",
+                    "message" to "Your resignation request was $statusWord.$exitInfo$commentSuffix".take(500),
+                    "category" to "SYSTEM",
+                    "readState" to "UNREAD",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- COMPANY & FESTIVAL HOLIDAYS ---
+
+    fun observeHolidays(userId: String): Flow<List<Holiday>> = flow {
+        val path = "holidays"
+        emitAll(
+            db.collection("holidays")
+                .snapshots()
+                .map { snapshot ->
+                    updateSyncMetadata(snapshot.metadata.hasPendingWrites(), snapshot.metadata.isFromCache)
+                    snapshot.toObjects(Holiday::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.dateKey }
+                }
+                .logFirestoreErrors(userId, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun saveHoliday(
+        existingHoliday: Holiday?,
+        name: String,
+        dateKey: String,
+        type: HolidayType,
+        description: String
+    ): Result<Unit> {
+        val isNew = existingHoliday == null || existingHoliday.id.isBlank()
+        val path = if (isNew) "holidays" else "holidays/${existingHoliday!!.id}"
+        return try {
+            val adminUid = requireUserId()
+            val cleanName = name.trim().take(80)
+            require(cleanName.length >= 2) { "Holiday name must be at least 2 characters." }
+            val cleanDate = dateKey.trim()
+            require(isValidDateKey(cleanDate)) { "Select a valid holiday date (YYYY-MM-DD)." }
+            val cleanDesc = description.trim().take(300)
+
+            if (isNew) {
+                val payload = mutableMapOf<String, Any?>(
+                    "name" to cleanName,
+                    "dateKey" to cleanDate,
+                    "type" to type.name,
+                    "description" to cleanDesc.takeIf { it.isNotEmpty() },
+                    "createdBy" to adminUid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                db.collection("holidays").document().set(payload).await()
+            } else {
+                val updates = mutableMapOf<String, Any?>(
+                    "name" to cleanName,
+                    "dateKey" to cleanDate,
+                    "type" to type.name,
+                    "description" to if (cleanDesc.isNotEmpty()) cleanDesc else FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                db.collection("holidays").document(existingHoliday!!.id).update(updates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isNew) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteHoliday(holidayId: String): Result<Unit> {
+        val path = "holidays/$holidayId"
+        return try {
+            requireUserId()
+            require(holidayId.isNotBlank()) { "Invalid holiday ID." }
+            db.collection("holidays").document(holidayId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

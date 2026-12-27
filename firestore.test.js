@@ -540,4 +540,151 @@ test("Employee documents RBAC, company-wide sharing, chunks, and MIME/size valid
   await assertSucceeds(adminDb.collection("employee_documents").doc("doc_alice").delete());
 });
 
+test("Resignation requests enforce 1-month notice period rule, privacy, withdraw, and HR review", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@shubhyog.com", email_verified: true }).firestore();
+  const mgrDb = testEnv.authenticatedContext(MGR_UID, { email: "priya@shubhyog.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@shubhyog.com", email_verified: true }).firestore();
+  const now = new Date(Date.now() - 3000);
+  const later = new Date(Date.now() - 1000);
+
+  const validResignation = (overrides = {}) => ({
+    userId: ALICE_UID,
+    employeeName: "Alice Sharma",
+    employeeCode: "SA-1001",
+    department: "Architecture",
+    designation: "Site Engineer",
+    resignationDate: "2026-12-27",
+    minLastWorkingDay: "2027-01-27",
+    proposedLastWorkingDay: "2027-01-31",
+    reason: "Moving to another city for family reasons",
+    handoverNotes: "Complete site blueprints handover",
+    reportingManagerId: MGR_UID,
+    reportingManagerName: "Priya Deshmukh",
+    status: "PENDING",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  });
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection("resignation_requests").get());
+
+  // 1-month notice period violations rejected
+  await assertFails(aliceDb.collection("resignation_requests").doc("res_short").set(
+    validResignation({ proposedLastWorkingDay: "2027-01-15" })
+  ));
+  await assertFails(aliceDb.collection("resignation_requests").doc("res_same_day").set(
+    validResignation({ minLastWorkingDay: "2026-12-27", proposedLastWorkingDay: "2026-12-27" })
+  ));
+
+  // Self-approval on create rejected
+  await assertFails(aliceDb.collection("resignation_requests").doc("res_auto").set(
+    validResignation({ status: "APPROVED" })
+  ));
+
+  // Valid resignation submission succeeds
+  await assertSucceeds(aliceDb.collection("resignation_requests").doc("res_1").set(validResignation()));
+
+  // Bob (unrelated employee) cannot read or modify Alice's resignation
+  await assertFails(bobDb.collection("resignation_requests").doc("res_1").get());
+  await assertFails(bobDb.collection("resignation_requests").doc("res_1").update({
+    status: "WITHDRAWN",
+    updatedAt: later,
+  }));
+
+  // Reporting manager can read Alice's resignation
+  await assertSucceeds(mgrDb.collection("resignation_requests").doc("res_1").get());
+  await assertSucceeds(mgrDb.collection("resignation_requests").where("reportingManagerId", "==", MGR_UID).get());
+
+  // Employee cannot approve their own resignation
+  await assertFails(aliceDb.collection("resignation_requests").doc("res_1").update({
+    status: "APPROVED",
+    updatedAt: later,
+  }));
+
+  // Admin cannot set confirmed LWD earlier than min 1-month notice date
+  await assertFails(adminDb.collection("resignation_requests").doc("res_1").update({
+    status: "APPROVED",
+    approvedLastWorkingDay: "2027-01-10",
+    reviewedBy: ADMIN_UID,
+    reviewedByName: "Shubhyog Admin",
+    reviewedAt: later,
+    updatedAt: later,
+  }));
+
+  // Admin accepts with valid confirmed LWD >= minLastWorkingDay
+  await assertSucceeds(adminDb.collection("resignation_requests").doc("res_1").update({
+    status: "APPROVED",
+    approvedLastWorkingDay: "2027-01-27",
+    managerComment: "Accepted with 1-month mandatory notice period.",
+    reviewedBy: ADMIN_UID,
+    reviewedByName: "Shubhyog Admin",
+    reviewedAt: later,
+    updatedAt: later,
+  }));
+
+  // Employee cannot withdraw an already accepted resignation
+  await assertFails(aliceDb.collection("resignation_requests").doc("res_1").update({
+    status: "WITHDRAWN",
+    updatedAt: new Date(Date.now() - 500),
+  }));
+
+  // Employee CAN withdraw a PENDING resignation
+  await assertSucceeds(aliceDb.collection("resignation_requests").doc("res_2").set(validResignation()));
+  await assertSucceeds(aliceDb.collection("resignation_requests").doc("res_2").update({
+    status: "WITHDRAWN",
+    updatedAt: later,
+  }));
+});
+
+test("Company and festival holidays are signed-in read-only and strictly Admin write", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@shubhyog.com", email_verified: true }).firestore();
+  const now = new Date(Date.now() - 2000);
+  const later = new Date(Date.now() - 1000);
+
+  const diwali = {
+    name: "Diwali",
+    dateKey: "2027-10-29",
+    type: "FESTIVAL",
+    description: "Office closed for Diwali celebrations",
+    createdBy: ADMIN_UID,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection("holidays").get());
+  await assertFails(unauthDb.collection("holidays").doc("hol_1").set(diwali));
+
+  // Employee cannot add holidays
+  await assertFails(aliceDb.collection("holidays").doc("hol_emp").set({ ...diwali, createdBy: ALICE_UID }));
+
+  // Invalid date format & invalid type rejected
+  await assertFails(adminDb.collection("holidays").doc("hol_bad_date").set({ ...diwali, dateKey: "29-10-2027" }));
+  await assertFails(adminDb.collection("holidays").doc("hol_bad_type").set({ ...diwali, type: "UNKNOWN" }));
+
+  // Admin creates holiday; signed-in employees can read and list
+  await assertSucceeds(adminDb.collection("holidays").doc("hol_1").set(diwali));
+  await assertSucceeds(aliceDb.collection("holidays").doc("hol_1").get());
+  await assertSucceeds(aliceDb.collection("holidays").get());
+
+  // Employee cannot edit or delete holidays
+  await assertFails(aliceDb.collection("holidays").doc("hol_1").update({ name: "Fake", updatedAt: later }));
+  await assertFails(aliceDb.collection("holidays").doc("hol_1").delete());
+
+  // Admin can update and delete holiday
+  await assertSucceeds(adminDb.collection("holidays").doc("hol_1").update({
+    name: "Diwali (Laxmi Pujan)",
+    dateKey: "2027-10-30",
+    updatedAt: later,
+  }));
+  await assertSucceeds(adminDb.collection("holidays").doc("hol_1").delete());
+});
+
+
+
 

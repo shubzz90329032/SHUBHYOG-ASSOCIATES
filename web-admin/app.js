@@ -111,6 +111,8 @@ const state = {
   attendance: [],
   leaves: [],
   regularisations: [],
+  resignations: [],
+  holidays: [],
   payslips: [],
   documents: [],
   filterDocCategory: "ALL",
@@ -329,6 +331,12 @@ function startAdminListeners() {
   listen("regularisation_requests", (rows) => {
     state.regularisations = rows.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
   });
+  listen("resignation_requests", (rows) => {
+    state.resignations = rows.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+  });
+  listen("holidays", (rows) => {
+    state.holidays = rows.sort((a, b) => String(a.dateKey || "").localeCompare(String(b.dateKey || "")));
+  });
   listen("payslips", (rows) => {
     state.payslips = rows.sort((a, b) => String(b.periodKey || "").localeCompare(String(a.periodKey || "")));
   });
@@ -508,6 +516,64 @@ async function reviewRegularisation(req, decision, comment) {
     closeModal();
   } catch (err) {
     toast(err?.message || "Failed to review regularisation.", "error");
+  }
+}
+
+function noticeDaysBetween(fromKey, toKey) {
+  const parse = (k) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(k || ""));
+    if (!m) return null;
+    return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  };
+  const a = parse(fromKey);
+  const b = parse(toKey);
+  if (a === null || b === null) return 0;
+  return Math.round((b - a) / (24 * 60 * 60 * 1000));
+}
+
+function isValidDateKey(val) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(val || "").trim());
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+
+async function reviewResignation(req, decision, approvedLwd, comment) {
+  try {
+    const updates = {
+      status: decision,
+      reviewedBy: state.user.uid,
+      reviewedByName: state.profile?.fullName || "HR Admin",
+      reviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (decision === "APPROVED") {
+      const cleanLwd = String(approvedLwd || req.proposedLastWorkingDay || "").trim();
+      if (!isValidDateKey(cleanLwd)) {
+        toast("Enter a valid Last Working Day in YYYY-MM-DD format.", "error");
+        return;
+      }
+      if (cleanLwd < req.minLastWorkingDay) {
+        toast(`1-month notice period rule: Last Working Day must be on or after ${req.minLastWorkingDay}.`, "error");
+        return;
+      }
+      updates.approvedLastWorkingDay = cleanLwd;
+    }
+    if (comment && comment.trim()) updates.managerComment = comment.trim().slice(0, 500);
+
+    await updateDoc(doc(state.db, "resignation_requests", req.id), updates);
+    await notifyUser(
+      req.userId,
+      decision === "APPROVED" ? "Resignation Accepted" : "Resignation Declined",
+      decision === "APPROVED"
+        ? `Your resignation was accepted. Confirmed last working day: ${updates.approvedLastWorkingDay} (1-month notice period).`
+        : `Your resignation request submitted on ${req.resignationDate} was declined.${updates.managerComment ? ` Note: ${updates.managerComment}` : ""}`,
+      "SYSTEM"
+    );
+    toast(decision === "APPROVED" ? "Resignation accepted — employee is now serving notice." : "Resignation declined.", "success");
+    closeModal();
+  } catch (err) {
+    toast(err?.message || "Failed to update resignation request.", "error");
   }
 }
 
@@ -1325,6 +1391,58 @@ function openDecisionModal(type, req, decision) {
   );
 }
 
+function openResignationDecisionModal(req, decision) {
+  let approvedLwd = req.approvedLastWorkingDay || req.proposedLastWorkingDay || req.minLastWorkingDay;
+  let comment = "";
+  const isApprove = decision === "APPROVED";
+
+  openModal(
+    isApprove ? "Accept Resignation (1-Month Notice)" : "Decline Resignation Request",
+    [
+      el("p", {
+        class: "card-subtitle",
+        text: `${req.employeeName} (${req.employeeCode || "Staff"}) • Submitted ${req.resignationDate} • Min 1-Month LWD: ${req.minLastWorkingDay}`,
+      }),
+      isApprove
+        ? el(
+            "div",
+            { class: "field", style: "margin-top:12px" },
+            el("label", { text: "Confirmed Last Working Day *" }),
+            el("input", {
+              type: "date",
+              value: approvedLwd,
+              min: req.minLastWorkingDay,
+              onInput: (e) => { approvedLwd = e.target.value; },
+              onChange: (e) => { approvedLwd = e.target.value; },
+            }),
+            el("span", {
+              class: "field-hint",
+              text: `Must be on or after ${req.minLastWorkingDay} to comply with the mandatory 1-month notice period policy. Employee stays ACTIVE until exit.`,
+            })
+          )
+        : null,
+      el(
+        "div",
+        { class: "field", style: "margin-top:12px" },
+        el("label", { text: "HR Comment (Optional)" }),
+        el("textarea", {
+          rows: 3,
+          placeholder: isApprove ? "Add exit handover instructions or note…" : "Add reason for declining…",
+          onInput: (e) => { comment = e.target.value; },
+        })
+      ),
+    ],
+    [
+      el("button", { class: "btn btn-outline", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        class: isApprove ? "btn btn-emerald" : "btn btn-danger",
+        text: isApprove ? "Confirm Accept" : "Confirm Decline",
+        onClick: () => reviewResignation(req, decision, approvedLwd, comment),
+      }),
+    ]
+  );
+}
+
 // --- Screen Renderers ---
 function renderSetupScreen() {
   let snippetText = "";
@@ -1465,6 +1583,7 @@ function renderAnalytics() {
   const lateToday = todayRecs.filter((a) => a.status === "LATE").length;
   const pendingLeaves = state.leaves.filter((l) => l.status === "PENDING").length;
   const pendingRegs = state.regularisations.filter((r) => r.status === "PENDING").length;
+  const pendingResigns = state.resignations.filter((r) => r.status === "PENDING").length;
   const completed = state.attendance.filter((a) => Number(a.hoursWorked || 0) > 0);
   const avgHrs = completed.length
     ? (completed.reduce((acc, a) => acc + Number(a.hoursWorked || 0), 0) / completed.length).toFixed(1)
@@ -1499,7 +1618,7 @@ function renderAnalytics() {
       el("div", { class: "card" }, el("div", { class: "kpi-label", text: "Active Staff" }), el("div", { class: "kpi-value", text: activeEmps.length }), el("div", { class: "kpi-meta", text: `${state.employees.length} total records` })),
       el("div", { class: "card" }, el("div", { class: "kpi-label", text: "Present Today" }), el("div", { class: "kpi-value", text: presentToday }), el("div", { class: "kpi-meta", text: `${lateToday} late arrivals` })),
       el("div", { class: "card" }, el("div", { class: "kpi-label", text: "Avg Shift" }), el("div", { class: "kpi-value", text: `${avgHrs}h` }), el("div", { class: "kpi-meta", text: `Official: ${COMPANY_CONSTANTS.shiftHoursLabel}` })),
-      el("div", { class: "card" }, el("div", { class: "kpi-label", text: "Pending Approvals" }), el("div", { class: "kpi-value", text: pendingLeaves + pendingRegs }), el("div", { class: "kpi-meta", text: `${pendingLeaves} leaves • ${pendingRegs} regularisations` }))
+      el("div", { class: "card" }, el("div", { class: "kpi-label", text: "Pending Approvals" }), el("div", { class: "kpi-value", text: pendingLeaves + pendingRegs + pendingResigns }), el("div", { class: "kpi-meta", text: `${pendingLeaves} leaves • ${pendingRegs} reg • ${pendingResigns} resign` }))
     ),
     el(
       "div",
@@ -1559,6 +1678,8 @@ function renderAnalytics() {
 function renderApprovals() {
   const pendingLeaves = state.leaves.filter((l) => l.status === "PENDING").length;
   const pendingRegs = state.regularisations.filter((r) => r.status === "PENDING").length;
+  const pendingResigns = state.resignations.filter((r) => r.status === "PENDING").length;
+  const today = todayDateKey();
 
   const listNode = el("div", { class: "request-list" });
   if (state.approvalTab === "leaves") {
@@ -1590,7 +1711,7 @@ function renderApprovals() {
         );
       }
     }
-  } else {
+  } else if (state.approvalTab === "reg") {
     if (!state.regularisations.length) {
       listNode.appendChild(el("div", { class: "card empty-state" }, el("h4", { text: "No regularisation requests yet" }), el("p", { text: "Missed-login and site-visit requests appear here live." })));
     } else {
@@ -1624,6 +1745,54 @@ function renderApprovals() {
         );
       }
     }
+  } else {
+    if (!state.resignations.length) {
+      listNode.appendChild(
+        el(
+          "div",
+          { class: "card empty-state" },
+          el("h4", { text: "No resignation requests yet" }),
+          el("p", { text: "Resignations submitted by employees (with mandatory 1-month notice period) appear here live." })
+        )
+      );
+    } else {
+      for (const req of state.resignations) {
+        const effectiveLwd = req.approvedLastWorkingDay || req.proposedLastWorkingDay;
+        const remainingDays = Math.max(0, noticeDaysBetween(today, effectiveLwd));
+        const statusLabel = req.status === "APPROVED" ? "ACCEPTED (SERVING NOTICE)" : req.status;
+        listNode.appendChild(
+          el(
+            "div",
+            { class: "request-card" },
+            el(
+              "div",
+              { class: "request-head" },
+              el(
+                "div",
+                {},
+                el("strong", { text: `${req.employeeName} (${req.employeeCode || "Staff"}) — ${req.department}` }),
+                el("div", {
+                  class: "request-meta",
+                  text: `Submitted: ${req.resignationDate} • Min 1-Month LWD: ${req.minLastWorkingDay} • ${req.approvedLastWorkingDay ? "Confirmed" : "Proposed"} LWD: ${effectiveLwd}${(req.status === "PENDING" || req.status === "APPROVED") ? ` (${remainingDays} day${remainingDays === 1 ? "" : "s"} left)` : ""}`,
+                })
+              ),
+              statusChip(statusLabel, leaveTone(req.status))
+            ),
+            el("div", { text: `Reason: ${req.reason || "No reason provided."}` }),
+            req.handoverNotes ? el("div", { class: "request-meta", text: `Handover Notes: ${req.handoverNotes}` }) : null,
+            req.managerComment ? el("div", { class: "request-meta", text: `HR Comment: ${req.managerComment}` }) : null,
+            req.status === "PENDING"
+              ? el(
+                  "div",
+                  { class: "td-actions" },
+                  el("button", { class: "btn btn-emerald btn-sm", text: "Accept & Confirm LWD", onClick: () => openResignationDecisionModal(req, "APPROVED") }),
+                  el("button", { class: "btn btn-danger btn-sm", text: "Decline", onClick: () => openResignationDecisionModal(req, "REJECTED") })
+                )
+              : null
+          )
+        );
+      }
+    }
   }
 
   return [
@@ -1631,7 +1800,8 @@ function renderApprovals() {
       "div",
       { class: "tab-bar" },
       el("button", { class: `tab-btn ${state.approvalTab === "leaves" ? "active" : ""}`, text: `Leave Requests (${pendingLeaves} pending)`, onClick: () => { state.approvalTab = "leaves"; render(); } }),
-      el("button", { class: `tab-btn ${state.approvalTab === "reg" ? "active" : ""}`, text: `Regularisation (${pendingRegs} pending)`, onClick: () => { state.approvalTab = "reg"; render(); } })
+      el("button", { class: `tab-btn ${state.approvalTab === "reg" ? "active" : ""}`, text: `Regularisation (${pendingRegs} pending)`, onClick: () => { state.approvalTab = "reg"; render(); } }),
+      el("button", { class: `tab-btn ${state.approvalTab === "resign" ? "active" : ""}`, text: `Resignations (${pendingResigns} pending)`, onClick: () => { state.approvalTab = "resign"; render(); } })
     ),
     listNode,
   ];
@@ -1988,6 +2158,276 @@ function renderGeofence() {
   ];
 }
 
+const HOLIDAY_TYPES = [
+  { id: "FESTIVAL", label: "Festival" },
+  { id: "NATIONAL", label: "National" },
+  { id: "COMPANY", label: "Company" },
+  { id: "RESTRICTED", label: "Optional / Restricted" },
+];
+
+function holidayTypeLabel(type) {
+  return HOLIDAY_TYPES.find((t) => t.id === type)?.label || "Festival";
+}
+
+function holidayTypeTone(type) {
+  if (type === "FESTIVAL") return "amber";
+  if (type === "NATIONAL") return "navy";
+  if (type === "COMPANY") return "emerald";
+  return "slate";
+}
+
+async function saveHoliday(existing, formData) {
+  try {
+    const cleanName = String(formData.name || "").trim().slice(0, 80);
+    const cleanDate = String(formData.dateKey || "").trim();
+    const cleanDesc = String(formData.description || "").trim().slice(0, 300);
+    const cleanType = HOLIDAY_TYPES.some((t) => t.id === formData.type) ? formData.type : "FESTIVAL";
+    if (cleanName.length < 2) {
+      toast("Holiday name must be at least 2 characters.", "error");
+      return;
+    }
+    if (!isValidDateKey(cleanDate)) {
+      toast("Please choose a valid holiday date.", "error");
+      return;
+    }
+    if (!existing) {
+      await addDoc(collection(state.db, "holidays"), {
+        name: cleanName,
+        dateKey: cleanDate,
+        type: cleanType,
+        ...(cleanDesc ? { description: cleanDesc } : {}),
+        createdBy: state.user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      toast(`Published holiday "${cleanName}".`, "success");
+    } else {
+      await updateDoc(doc(state.db, "holidays", existing.id), {
+        name: cleanName,
+        dateKey: cleanDate,
+        type: cleanType,
+        description: cleanDesc,
+        updatedAt: serverTimestamp(),
+      });
+      toast(`Updated holiday "${cleanName}".`, "success");
+    }
+    closeModal();
+  } catch (err) {
+    toast(err?.message || "Failed to save holiday.", "error");
+  }
+}
+
+async function deleteHolidayItem(holiday) {
+  if (!window.confirm(`Remove "${holiday.name}" (${holiday.dateKey}) from the company holiday calendar?`)) {
+    return;
+  }
+  try {
+    await deleteDoc(doc(state.db, "holidays", holiday.id));
+    toast(`Removed holiday "${holiday.name}".`, "success");
+  } catch (err) {
+    toast(err?.message || "Failed to delete holiday.", "error");
+  }
+}
+
+function openHolidayModal(existing = null) {
+  const f = {
+    name: existing?.name || "",
+    dateKey: existing?.dateKey || todayDateKey(),
+    type: existing?.type || "FESTIVAL",
+    description: existing?.description || "",
+  };
+  openModal(
+    existing ? "Edit Festival / Holiday" : "Add Festival / Holiday",
+    [
+      el(
+        "div",
+        { class: "form-grid" },
+        el(
+          "div",
+          { class: "field form-span-2" },
+          el("label", { text: "Festival / Holiday Name *" }),
+          el("input", {
+            type: "text",
+            value: f.name,
+            placeholder: "e.g., Diwali, Gudi Padwa, Holi",
+            onInput: (e) => { f.name = e.target.value; },
+          })
+        ),
+        el(
+          "div",
+          { class: "field" },
+          el("label", { text: "Date *" }),
+          el("input", {
+            type: "date",
+            value: f.dateKey,
+            onInput: (e) => { f.dateKey = e.target.value; },
+            onChange: (e) => { f.dateKey = e.target.value; },
+          })
+        ),
+        el(
+          "div",
+          { class: "field" },
+          el("label", { text: "Holiday Type" }),
+          el(
+            "select",
+            { onChange: (e) => { f.type = e.target.value; } },
+            ...HOLIDAY_TYPES.map((t) => el("option", { value: t.id, text: t.label, selected: t.id === f.type }))
+          )
+        ),
+        el(
+          "div",
+          { class: "field form-span-2" },
+          el("label", { text: "Note / Greeting (Optional)" }),
+          el("input", {
+            type: "text",
+            value: f.description,
+            placeholder: "e.g., Office closed on account of Diwali",
+            onInput: (e) => { f.description = e.target.value; },
+          })
+        )
+      ),
+    ],
+    [
+      el("button", { class: "btn btn-outline", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        class: "btn btn-bronze",
+        text: existing ? "Save Changes" : "Publish Holiday",
+        onClick: () => saveHoliday(existing, f),
+      }),
+    ]
+  );
+}
+
+function renderHolidays() {
+  const today = todayDateKey();
+  const upcoming = state.holidays.filter((h) => h.dateKey >= today);
+  const past = state.holidays.filter((h) => h.dateKey < today).sort((a, b) => String(b.dateKey).localeCompare(String(a.dateKey)));
+
+  const buildRow = (h, isPast) =>
+    el(
+      "div",
+      { class: "request-card", style: isPast ? "opacity:0.72" : "" },
+      el(
+        "div",
+        { class: "request-head" },
+        el(
+          "div",
+          {},
+          el("strong", { text: h.name }),
+          el("div", { class: "request-meta", text: `${h.dateKey}${h.dateKey === today ? " • TODAY" : ""} • Weekly Off: ${COMPANY_CONSTANTS.weeklyOffLabel}` })
+        ),
+        statusChip(holidayTypeLabel(h.type).toUpperCase(), holidayTypeTone(h.type))
+      ),
+      h.description ? el("div", { text: h.description }) : null,
+      el(
+        "div",
+        { class: "td-actions" },
+        el("button", { class: "btn btn-outline btn-sm", text: "Edit", onClick: () => openHolidayModal(h) }),
+        el("button", { class: "btn btn-danger btn-sm", text: "Delete", onClick: () => deleteHolidayItem(h) })
+      )
+    );
+
+  return [
+    el(
+      "div",
+      { class: "card", style: "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap" },
+      el(
+        "div",
+        {},
+        el("h3", { style: "margin:0 0 4px;font-size:16px;color:#14213d", text: "Festival & Company Holidays" }),
+        el("span", { class: "card-subtitle", text: `${upcoming.length} upcoming holiday${upcoming.length === 1 ? "" : "s"} • Changes sync live to all employees' Android apps` })
+      ),
+      el("button", { class: "btn btn-bronze", text: "+ Add Holiday", onClick: () => openHolidayModal(null) })
+    ),
+    state.holidays.length === 0
+      ? el(
+          "div",
+          { class: "card empty-state" },
+          el("h4", { text: "No holidays added yet" }),
+          el("p", { text: "Click \"+ Add Holiday\" to publish festival dates like Diwali, Gudi Padwa, or Holi." })
+        )
+      : el(
+          "div",
+          { class: "request-list" },
+          ...(upcoming.length ? [el("h4", { style: "margin:8px 0 4px;color:#14213d", text: `Upcoming (${upcoming.length})` }), ...upcoming.map((h) => buildRow(h, false))] : []),
+          ...(past.length ? [el("h4", { style: "margin:14px 0 4px;color:#64748b", text: `Past (${past.length})` }), ...past.map((h) => buildRow(h, true))] : [])
+        ),
+  ];
+}
+
+function renderPolicies() {
+  const policyCard = (title, badge, tone, bullets) =>
+    el(
+      "div",
+      { class: "card" },
+      el(
+        "div",
+        { class: "request-head", style: "margin-bottom:10px" },
+        el("h3", { style: "margin:0;font-size:16px;color:#14213d", text: title }),
+        statusChip(badge, tone)
+      ),
+      el(
+        "ul",
+        { style: "margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;color:#334155;font-size:14px" },
+        ...bullets.map((b) => el("li", { text: b }))
+      )
+    );
+
+  return [
+    policyCard(
+      "Late Coming Policy",
+      `MAX ${COMPANY_CONSTANTS.maxLateDaysPerMonth} / MONTH`,
+      "amber",
+      [
+        `Official reporting time is 10:00 AM sharp (${COMPANY_CONSTANTS.shiftHoursLabel}).`,
+        "Any clock-in after 10:00 AM is recorded as a Late Arrival.",
+        `Employees are allowed no more than ${COMPANY_CONSTANTS.maxLateDaysPerMonth} late arrivals per calendar month.`,
+        `Exceeding ${COMPANY_CONSTANTS.maxLateDaysPerMonth} late comings in a month may result in a half-day or leave deduction as per HR policy.`,
+      ]
+    ),
+    policyCard(
+      "Daily Break Policy",
+      "60 MINS TOTAL",
+      "emerald",
+      [
+        `1st Tea Break: ${COMPANY_CONSTANTS.teaBreakDurationMin} minutes at ${COMPANY_CONSTANTS.teaBreak1Time}.`,
+        `Lunch Break: ${COMPANY_CONSTANTS.lunchBreakDurationMin} minutes at ${COMPANY_CONSTANTS.lunchBreakTime}.`,
+        `2nd Tea Break: ${COMPANY_CONSTANTS.teaBreakDurationMin} minutes at ${COMPANY_CONSTANTS.teaBreak2Time}.`,
+      ]
+    ),
+    policyCard(
+      "Attendance Regularisation Deadline",
+      "BEFORE 1:00 PM",
+      "navy",
+      [
+        `Attendance regularisation requests must be submitted ${COMPANY_CONSTANTS.regularisationCutoffLabel.toLowerCase()}.`,
+        "Requests are approved by the assigned Reporting Manager or HR Admin.",
+        "Late submissions after 1:00 PM on the last working day may be excluded from the current payroll cycle.",
+      ]
+    ),
+    policyCard(
+      "Resignation & Notice Period Policy",
+      `${COMPANY_CONSTANTS.noticePeriodMonths} MONTH MANDATORY`,
+      "crimson",
+      [
+        `A mandatory ${COMPANY_CONSTANTS.noticePeriodMonths} calendar month notice period applies to all resignations.`,
+        "Employees cannot select a last working day earlier than 1 month from submission (enforced in app & database rules).",
+        "Employees remain active during their notice period to mark attendance and complete handover.",
+      ]
+    ),
+    policyCard(
+      "Office Hours & Weekly Off",
+      "9 HRS SHIFT",
+      "slate",
+      [
+        `Working hours: ${COMPANY_CONSTANTS.shiftHoursLabel}.`,
+        `Weekly off: ${COMPANY_CONSTANTS.weeklyOffLabel}.`,
+        `Geofence circle: ${COMPANY_CONSTANTS.defaultRadiusMeters} m at ${COMPANY_CONSTANTS.defaultOfficeAddress}.`,
+      ]
+    ),
+  ];
+}
+
 // --- Master Render ---
 function render() {
   const prevActive = document.activeElement;
@@ -2017,7 +2457,8 @@ function render() {
 
   const pendingApprovals =
     state.leaves.filter((l) => l.status === "PENDING").length +
-    state.regularisations.filter((r) => r.status === "PENDING").length;
+    state.regularisations.filter((r) => r.status === "PENDING").length +
+    state.resignations.filter((r) => r.status === "PENDING").length;
 
   const navItems = [
     { id: "analytics", label: "Analytics" },
@@ -2026,16 +2467,20 @@ function render() {
     { id: "team", label: "Team Directory" },
     { id: "payroll", label: "Payroll & Slips" },
     { id: "documents", label: "Documents", badge: 0 },
+    { id: "holidays", label: "Holidays" },
+    { id: "policies", label: "HR Policies" },
     { id: "geofence", label: "Office 200 m Circle" },
   ];
 
   const sectionMeta = {
     analytics: ["HR Analytics", `Live overview • Shift ${COMPANY_CONSTANTS.shiftHoursLabel} • Off: ${COMPANY_CONSTANTS.weeklyOffLabel}`],
-    approvals: ["Approvals Queue", "Approve or decline employee leave and attendance regularisation requests"],
+    approvals: ["Approvals Queue", "Approve or decline leave, regularisation, and resignation requests (1-month notice rule)"],
     attendance: ["Attendance Logs", "Complete company check-in history with GPS distance verification"],
     team: ["Team Directory", "Add employees, edit salaries, assign reporting managers, or link signed-in accounts"],
     payroll: ["Payroll & Payslips", "Publish monthly salary slips and print official PDFs"],
     documents: ["Employee Documents", "Upload salary slips, offer letters, appointment letters & policies for staff download"],
+    holidays: ["Festival & Holidays", "Add, edit, or remove festival and company holidays anytime — syncs live to staff apps"],
+    policies: ["Official HR Policies", "1-month notice • Max 4 late/month • Tea & lunch breaks • Regularisation deadline"],
     geofence: ["Office Geofence", "Configure the exact pin and 200 m attendance circle"],
   };
 
@@ -2046,6 +2491,8 @@ function render() {
   else if (state.activeSection === "team") bodyNodes = renderTeam();
   else if (state.activeSection === "payroll") bodyNodes = renderPayroll();
   else if (state.activeSection === "documents") bodyNodes = renderDocuments();
+  else if (state.activeSection === "holidays") bodyNodes = renderHolidays();
+  else if (state.activeSection === "policies") bodyNodes = renderPolicies();
   else if (state.activeSection === "geofence") bodyNodes = renderGeofence();
 
   root.appendChild(

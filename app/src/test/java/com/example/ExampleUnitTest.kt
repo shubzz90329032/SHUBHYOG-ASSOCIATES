@@ -1,22 +1,29 @@
 package com.example
 
 import com.example.data.AttendanceStatus
+import com.example.data.CompanyConstants
 import com.example.data.DocumentCategory
+import com.example.data.HolidayType
 import com.example.data.LeaveStatus
 import com.example.data.LeaveType
 import com.example.data.NotificationCategory
 import com.example.data.OfficeLocationConfig
 import com.example.data.PaymentStatus
 import com.example.data.RegularisationStatus
+import com.example.data.ResignationStatus
 import com.example.data.UserRole
 import com.example.data.WorkLocation
+import com.example.util.addOneCalendarMonth
 import com.example.util.calculateDistanceMeters
 import com.example.util.calculateHoursBetweenTimes
+import com.example.util.daysBetweenDates
 import com.example.util.daysBetweenInclusive
 import com.example.util.evaluateGeofence
 import com.example.util.formatDistance
 import com.example.util.formatFileSize
 import com.example.util.formatHours
+import com.example.util.isNoticePeriodSatisfied
+import com.example.util.isValidDateKey
 import com.example.util.isWithinOfficialHours
 import com.example.util.normalizeDocumentMimeType
 import com.example.util.parseCoordinatesInput
@@ -157,5 +164,43 @@ class ExampleUnitTest {
 
         val chunks = splitBase64IntoChunks("ABCDEFGHIJ", chunkSize = 4)
         assertEquals(listOf("ABCD", "EFGH", "IJ"), chunks)
+    }
+
+    @Test
+    fun resignationNoticePeriod_enforcesOneCalendarMonthRule() {
+        assertEquals(ResignationStatus.PENDING, ResignationStatus.safeParse("UNKNOWN"))
+        assertEquals(ResignationStatus.WITHDRAWN, ResignationStatus.safeParse("WITHDRAWN"))
+        assertEquals(ResignationStatus.APPROVED, ResignationStatus.safeParse("APPROVED"))
+
+        assertEquals("2027-01-27", addOneCalendarMonth("2026-12-27"))
+        assertEquals("2027-02-28", addOneCalendarMonth("2027-01-31"))
+        assertEquals("2028-02-29", addOneCalendarMonth("2028-01-31"))
+        assertEquals("2027-04-15", addOneCalendarMonth("2027-03-15"))
+
+        assertTrue(isValidDateKey("2027-01-27"))
+        assertFalse(isValidDateKey("2027-02-30"))
+        assertFalse(isValidDateKey("not-a-date"))
+
+        assertFalse(isNoticePeriodSatisfied("2026-12-27", "2027-01-26"))
+        assertTrue(isNoticePeriodSatisfied("2026-12-27", "2027-01-27"))
+        assertTrue(isNoticePeriodSatisfied("2026-12-27", "2027-02-15"))
+        assertEquals(31L, daysBetweenDates("2026-12-27", "2027-01-27"))
+        assertEquals(0L, daysBetweenDates("2027-01-27", "2027-01-27"))
+    }
+
+    @Test
+    fun holidayTypeAndPolicyConstants_areConsistent() {
+        assertEquals(HolidayType.FESTIVAL, HolidayType.safeParse("FESTIVAL"))
+        assertEquals(HolidayType.NATIONAL, HolidayType.safeParse("NATIONAL"))
+        assertEquals(HolidayType.FESTIVAL, HolidayType.safeParse("UNKNOWN"))
+
+        assertEquals(1, CompanyConstants.NOTICE_PERIOD_MONTHS)
+        assertEquals(4, CompanyConstants.MAX_LATE_DAYS_PER_MONTH)
+        assertEquals(15, CompanyConstants.TEA_BREAK_DURATION_MIN)
+        assertEquals("11:00 AM", CompanyConstants.TEA_BREAK_1_TIME)
+        assertEquals("4:00 PM", CompanyConstants.TEA_BREAK_2_TIME)
+        assertEquals(30, CompanyConstants.LUNCH_BREAK_DURATION_MIN)
+        assertEquals("1:30 PM", CompanyConstants.LUNCH_BREAK_TIME)
+        assertTrue(CompanyConstants.REGULARISATION_CUTOFF_LABEL.contains("1:00 PM"))
     }
 }
