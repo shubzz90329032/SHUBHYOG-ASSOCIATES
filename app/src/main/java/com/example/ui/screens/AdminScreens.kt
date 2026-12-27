@@ -51,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,6 +74,7 @@ import com.example.data.AttendanceRecord
 import com.example.data.CompanyConstants
 import com.example.data.DocumentCategory
 import com.example.data.EmployeeDocument
+import com.example.data.Holiday
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
 import com.example.data.OfficeLocationConfig
@@ -97,6 +99,7 @@ import com.example.ui.theme.StatusCrimson
 import com.example.ui.theme.StatusEmerald
 import com.example.util.currentPeriodKey
 import com.example.util.currentPeriodLabel
+import com.example.util.calculateMonthlyPayrollSync
 import com.example.util.exportAndShareHrCsvReport
 import com.example.util.formatCurrency
 import java.util.Locale
@@ -698,6 +701,7 @@ fun AdminTeamAndPayrollScreen(
     allAttendance: List<AttendanceRecord>,
     allPayslips: List<Payslip>,
     allDocuments: List<EmployeeDocument> = emptyList(),
+    holidays: List<Holiday> = emptyList(),
     isBusy: Boolean,
     onCreateEmployee: (
         fullName: String,
@@ -975,14 +979,11 @@ fun AdminTeamAndPayrollScreen(
     }
 
     payslipTarget?.let { emp ->
-        val monthKey = currentPeriodKey()
-        val presentDays = allAttendance.count {
-            it.userId == emp.userId && it.dateKey.startsWith(monthKey) && it.status != "ABSENT"
-        }.toLong()
         PublishPayslipDialog(
             employee = emp,
             existingPayslips = allPayslips.filter { it.userId == emp.userId },
-            suggestedPresentDays = presentDays,
+            allAttendance = allAttendance,
+            holidays = holidays,
             isBusy = isBusy,
             onDismiss = { payslipTarget = null },
             onPublish = { monthLabel, periodKey, basic, hra, allow, deduct, present, absent, status, notes, existingSlip ->
@@ -1275,7 +1276,8 @@ private fun EditEmployeeDialog(
 private fun PublishPayslipDialog(
     employee: UserProfile,
     existingPayslips: List<Payslip>,
-    suggestedPresentDays: Long,
+    allAttendance: List<AttendanceRecord>,
+    holidays: List<Holiday>,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onPublish: (String, String, Double, Double, Double, Double, Long, Long, PaymentStatus, String, Payslip?) -> Unit
@@ -1286,29 +1288,45 @@ private fun PublishPayslipDialog(
     val matchingExisting = remember(existingPayslips, periodKey) {
         existingPayslips.firstOrNull { it.periodKey == periodKey }
     }
-    var basic by remember(matchingExisting) {
+    val syncSummary = remember(periodKey, employee.userId, grossBase, holidays, allAttendance) {
+        calculateMonthlyPayrollSync(
+            periodKey = periodKey,
+            userId = employee.userId,
+            monthlySalary = grossBase,
+            allHolidays = holidays,
+            allAttendance = allAttendance
+        )
+    }
+    val defaultDeductions = remember(grossBase, syncSummary?.suggestedLopDeduction) {
+        ((grossBase * 0.08).toLong() + (syncSummary?.suggestedLopDeduction ?: 0L))
+    }
+
+    var basic by remember(matchingExisting, periodKey) {
         mutableStateOf((matchingExisting?.basicPay ?: (grossBase * 0.6)).toLong().toString())
     }
-    var hra by remember(matchingExisting) {
+    var hra by remember(matchingExisting, periodKey) {
         mutableStateOf((matchingExisting?.hra ?: (grossBase * 0.25)).toLong().toString())
     }
-    var allowances by remember(matchingExisting) {
+    var allowances by remember(matchingExisting, periodKey) {
         mutableStateOf((matchingExisting?.allowances ?: (grossBase * 0.15)).toLong().toString())
     }
-    var deductions by remember(matchingExisting) {
-        mutableStateOf((matchingExisting?.deductions ?: (grossBase * 0.08)).toLong().toString())
+    var deductions by remember(matchingExisting, periodKey) {
+        mutableStateOf((matchingExisting?.deductions?.toLong() ?: defaultDeductions).toString())
     }
-    var daysPresent by remember(matchingExisting) {
-        mutableStateOf((matchingExisting?.daysPresent ?: suggestedPresentDays.coerceAtLeast(1L)).toString())
+    var daysPresent by remember(matchingExisting, periodKey) {
+        val syncedPresent = syncSummary?.presentDays?.toLong() ?: 0L
+        val syncedPaidHol = syncSummary?.paidHolidays?.size?.toLong() ?: 0L
+        val initialPresent = matchingExisting?.daysPresent ?: (syncedPresent + syncedPaidHol).coerceAtLeast(0L)
+        mutableStateOf(initialPresent.toString())
     }
-    var daysAbsent by remember(matchingExisting) {
-        mutableStateOf((matchingExisting?.daysAbsent ?: 0L).toString())
+    var daysAbsent by remember(matchingExisting, periodKey) {
+        mutableStateOf((matchingExisting?.daysAbsent ?: syncSummary?.suggestedAbsentDays?.toLong() ?: 0L).toString())
     }
     var paymentStatus by remember(matchingExisting) {
         mutableStateOf(matchingExisting?.parsedPaymentStatus ?: PaymentStatus.PAID)
     }
-    var notes by remember(matchingExisting) {
-        mutableStateOf(matchingExisting?.notes.orEmpty())
+    var notes by remember(matchingExisting, periodKey) {
+        mutableStateOf(matchingExisting?.notes ?: syncSummary?.holidayNoteText.orEmpty())
     }
     var validationError by remember { mutableStateOf<String?>(null) }
 
@@ -1341,6 +1359,71 @@ private fun PublishPayslipDialog(
                     OutlinedTextField(value = periodMonth, onValueChange = { periodMonth = it.take(40); validationError = null }, label = { Text("Month Label") }, singleLine = true, modifier = Modifier.weight(1.3f))
                     OutlinedTextField(value = periodKey, onValueChange = { periodKey = it.take(7); validationError = null }, label = { Text("YYYY-MM") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
+                if (syncSummary != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Synced Calendar & Holidays (${syncSummary.periodKey})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Working days: ${syncSummary.scheduledWorkingDays} • Monday offs: ${syncSummary.mondayWeeklyOffs} • Paid holidays: ${syncSummary.paidHolidays.size}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (syncSummary.paidHolidays.isNotEmpty()) {
+                                Text(
+                                    text = "Paid: ${syncSummary.paidHolidays.joinToString(", ") { "${it.name} (${it.dateKey.takeLast(2)})" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = StatusEmerald
+                                )
+                            }
+                            Text(
+                                text = "Present: ${syncSummary.presentDays} • Late: ${syncSummary.lateDays}/${CompanyConstants.MAX_LATE_DAYS_PER_MONTH} • Absent (excl. holidays): ${syncSummary.suggestedAbsentDays}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (syncSummary.exceedsLateLimit) {
+                                Text(
+                                    text = "Warning: Exceeds ${CompanyConstants.MAX_LATE_DAYS_PER_MONTH} late arrivals/month policy.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = StatusCrimson,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            if (syncSummary.suggestedLopDeduction > 0L) {
+                                Text(
+                                    text = "Suggested LOP deduction: ${formatCurrency(syncSummary.suggestedLopDeduction.toDouble())}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = BronzePrimary
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    val paidCount = syncSummary.presentDays + syncSummary.paidHolidays.size
+                                    daysPresent = paidCount.coerceIn(0, 31).toString()
+                                    daysAbsent = syncSummary.suggestedAbsentDays.coerceIn(0, 31).toString()
+                                    deductions = ((grossBase * 0.08).toLong() + syncSummary.suggestedLopDeduction).toString()
+                                    if (syncSummary.holidayNoteText.isNotBlank()) {
+                                        notes = syncSummary.holidayNoteText
+                                    }
+                                },
+                                modifier = Modifier.testTag("apply_holiday_payroll_sync_button")
+                            ) {
+                                Text("Apply Synced Days & Holidays")
+                            }
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = basic, onValueChange = { basic = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Basic") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = hra, onValueChange = { hra = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("HRA") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
@@ -1350,7 +1433,7 @@ private fun PublishPayslipDialog(
                     OutlinedTextField(value = deductions, onValueChange = { deductions = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Deductions") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = daysPresent, onValueChange = { daysPresent = it.filter(Char::isDigit) }, label = { Text("Present Days") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = daysPresent, onValueChange = { daysPresent = it.filter(Char::isDigit) }, label = { Text("Paid Days") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = daysAbsent, onValueChange = { daysAbsent = it.filter(Char::isDigit) }, label = { Text("Absent Days") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1358,7 +1441,7 @@ private fun PublishPayslipDialog(
                         FilterChip(selected = paymentStatus == st, onClick = { paymentStatus = st }, label = { Text(st.label) })
                     }
                 }
-                OutlinedTextField(value = notes, onValueChange = { notes = it.take(500) }, label = { Text("Payroll remarks (optional)") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = notes, onValueChange = { notes = it.take(500) }, label = { Text("Payroll remarks (includes paid holidays)") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
                 Text(
                     text = "Net Payable: ${formatCurrency(netPreview)}",
                     style = MaterialTheme.typography.titleMedium,

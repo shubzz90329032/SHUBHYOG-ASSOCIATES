@@ -651,6 +651,7 @@ private fun ScreenContentSwitch(
                 allAttendance = allAttendance,
                 allPayslips = allPayslips,
                 allDocuments = allDocuments,
+                holidays = holidays,
                 isBusy = isBusy,
                 onCreateEmployee = { fullName, email, code, role, dept, desig, phone, addr, emg, joinDate, sal, ann, sick, status, mgrId, mgrName ->
                     viewModel.adminCreateEmployee(fullName, email, code, role, dept, desig, phone, addr, emg, joinDate, sal, ann, sick, status, mgrId, mgrName)

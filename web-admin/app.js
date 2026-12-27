@@ -39,7 +39,7 @@ import {
   parseFirebaseSnippet,
   saveStoredFirebaseConfig,
   todayDateKey,
-} from "./config.js?v=20261227b";
+} from "./config.js?v=20261227c";
 
 // --- Safe DOM helper (prevents XSS — never interpolates untrusted data into innerHTML) ---
 function el(tag, attrs = {}, ...children) {
@@ -997,47 +997,203 @@ function openMergeModal(preAdded) {
   );
 }
 
+function calculateMonthlyPayrollSync(periodKey, emp, allHolidays, allAttendance) {
+  if (!/^\d{4}-\d{2}$/.test(String(periodKey || "")) || !emp) return null;
+  const year = Number(periodKey.slice(0, 4));
+  const monthIdx = Number(periodKey.slice(5, 7)) - 1;
+  if (monthIdx < 0 || monthIdx > 11) return null;
+
+  const totalDays = new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate();
+  const prefix = `${periodKey}-`;
+  const today = todayDateKey();
+
+  const paidByDate = new Map();
+  for (const h of allHolidays || []) {
+    if (!String(h.dateKey || "").startsWith(prefix)) continue;
+    if (h.type === "RESTRICTED") continue;
+    if (!paidByDate.has(h.dateKey)) paidByDate.set(h.dateKey, h);
+  }
+
+  let mondayOffs = 0;
+  let scheduledWorking = 0;
+  let elapsedWorking = 0;
+  const paidHolidays = [];
+
+  for (let day = 1; day <= totalDays; day++) {
+    const dt = new Date(Date.UTC(year, monthIdx, day));
+    const dKey = `${periodKey}-${String(day).padStart(2, "0")}`;
+    const isMonday = dt.getUTCDay() === 1;
+    const hol = paidByDate.get(dKey);
+    if (isMonday) {
+      mondayOffs++;
+    } else if (hol) {
+      paidHolidays.push(hol);
+    } else {
+      scheduledWorking++;
+      if (dKey <= today) elapsedWorking++;
+    }
+  }
+
+  const safeWorkingDays = Math.max(1, scheduledWorking);
+  const uid = emp.userId || emp.id;
+  const userRecs = (allAttendance || []).filter(
+    (a) => a.userId === uid && String(a.dateKey || "").startsWith(prefix)
+  );
+  const presentSet = new Set(userRecs.filter((a) => a.status !== "ABSENT").map((a) => a.dateKey));
+  const lateSet = new Set(userRecs.filter((a) => a.status === "LATE").map((a) => a.dateKey));
+  const presentDays = presentSet.size;
+  const lateDays = lateSet.size;
+
+  const absentDays = periodKey > today.slice(0, 7) ? 0 : Math.max(0, elapsedWorking - presentDays);
+  const gross = Math.max(0, Number(emp.monthlySalary || 0));
+  const suggestedLop = gross > 0 && absentDays > 0 ? Math.round(gross * (absentDays / safeWorkingDays)) : 0;
+  const holidayNote = paidHolidays.length
+    ? `Paid holidays (${paidHolidays.length}): ${paidHolidays.map((h) => h.name).join(", ")} • ${safeWorkingDays} working days`
+    : "";
+
+  return {
+    periodKey,
+    totalDays,
+    mondayOffs,
+    paidHolidays,
+    scheduledWorkingDays: safeWorkingDays,
+    elapsedWorkingDays: elapsedWorking,
+    presentDays,
+    lateDays,
+    absentDays,
+    suggestedLop,
+    exceedsLateLimit: lateDays > COMPANY_CONSTANTS.maxLateDaysPerMonth,
+    holidayNote,
+  };
+}
+
 function openPublishPayslipModal(preselectedEmp = null) {
   const emp = preselectedEmp || state.employees[0];
   if (!emp) {
     toast("Add an employee first before publishing a payslip.", "error");
     return;
   }
-  const gross = Number(emp.monthlySalary || 0);
+  const initPeriod = currentPeriodKey();
+  const initGross = Number(emp.monthlySalary || 0);
+  const initSync = calculateMonthlyPayrollSync(initPeriod, emp, state.holidays, state.attendance);
+
   const f = {
     empId: emp.id,
-    periodKey: currentPeriodKey(),
-    basicPay: Math.round(gross * 0.6),
-    hra: Math.round(gross * 0.24),
-    allowances: Math.round(gross * 0.16),
-    deductions: 0,
-    daysPresent: 26,
-    daysAbsent: 0,
+    periodKey: initPeriod,
+    basicPay: Math.round(initGross * 0.6),
+    hra: Math.round(initGross * 0.24),
+    allowances: Math.round(initGross * 0.16),
+    deductions: initSync ? initSync.suggestedLop : 0,
+    daysPresent: initSync ? Math.min(31, initSync.presentDays + initSync.paidHolidays.length) : 0,
+    daysAbsent: initSync ? Math.min(31, initSync.absentDays) : 0,
     paymentStatus: "PAID",
-    notes: "",
+    notes: initSync ? initSync.holidayNote : "",
   };
+
   const netDisplay = el("strong", { text: formatCurrency(f.basicPay + f.hra + f.allowances - f.deductions) });
+  const inputs = {};
+  const syncBox = el("div", { class: "info-box", style: "margin-bottom:12px;font-size:13px;line-height:1.45" });
+
   const refreshNet = () => {
     netDisplay.textContent = formatCurrency(
       Math.max(0, Number(f.basicPay || 0) + Number(f.hra || 0) + Number(f.allowances || 0) - Number(f.deductions || 0))
     );
   };
 
-  const numField = (key, label) =>
-    el(
-      "div",
-      { class: "field" },
-      el("label", { text: label }),
-      el("input", {
-        type: "number",
-        value: f[key],
-        onInput: (e) => { f[key] = Number(e.target.value || 0); refreshNet(); },
+  const renderSyncBanner = (applyValues = false) => {
+    clearNode(syncBox);
+    const targetEmp = state.employees.find((e) => e.id === f.empId) || emp;
+    const s = calculateMonthlyPayrollSync(f.periodKey, targetEmp, state.holidays, state.attendance);
+    if (!s) {
+      syncBox.appendChild(el("span", { text: "Enter a valid pay month (YYYY-MM) to sync holidays & attendance." }));
+      return;
+    }
+    if (applyValues) {
+      const gross = Number(targetEmp.monthlySalary || 0);
+      f.basicPay = Math.round(gross * 0.6);
+      f.hra = Math.round(gross * 0.24);
+      f.allowances = Math.round(gross * 0.16);
+      f.deductions = s.suggestedLop;
+      f.daysPresent = Math.min(31, s.presentDays + s.paidHolidays.length);
+      f.daysAbsent = Math.min(31, s.absentDays);
+      f.notes = s.holidayNote;
+      for (const k of ["basicPay", "hra", "allowances", "deductions", "daysPresent", "daysAbsent", "notes"]) {
+        if (inputs[k]) inputs[k].value = f[k];
+      }
+      refreshNet();
+    }
+    syncBox.appendChild(el("strong", { text: `Synced Holidays & Attendance (${s.periodKey})` }));
+    syncBox.appendChild(
+      el("div", {
+        style: "color:#475569;margin-top:4px",
+        text: `Working days: ${s.scheduledWorkingDays} • Monday offs: ${s.mondayOffs} • Paid holidays: ${s.paidHolidays.length}`,
       })
     );
+    if (s.paidHolidays.length) {
+      syncBox.appendChild(
+        el("div", {
+          style: "color:#1b6b4c;font-weight:600;margin-top:2px",
+          text: `Paid: ${s.paidHolidays.map((h) => `${h.name} (${h.dateKey.slice(-2)})`).join(", ")}`,
+        })
+      );
+    }
+    syncBox.appendChild(
+      el("div", {
+        style: "color:#475569;margin-top:2px",
+        text: `Present: ${s.presentDays} • Late: ${s.lateDays}/${COMPANY_CONSTANTS.maxLateDaysPerMonth} • Absent (excl. holidays): ${s.absentDays}`,
+      })
+    );
+    if (s.exceedsLateLimit) {
+      syncBox.appendChild(
+        el("div", {
+          style: "color:#b42318;font-weight:600;margin-top:2px",
+          text: `Warning: Exceeds ${COMPANY_CONSTANTS.maxLateDaysPerMonth} late arrivals/month policy.`,
+        })
+      );
+    }
+    if (s.suggestedLop > 0) {
+      syncBox.appendChild(
+        el("div", {
+          style: "color:#9c6637;font-weight:600;margin-top:2px",
+          text: `Suggested LOP deduction: ${formatCurrency(s.suggestedLop)}`,
+        })
+      );
+    }
+    syncBox.appendChild(
+      el("div", { style: "margin-top:8px" },
+        el("button", {
+          type: "button",
+          class: "btn btn-outline btn-sm",
+          text: "Apply Synced Days & Holidays",
+          onClick: () => renderSyncBanner(true),
+        })
+      )
+    );
+  };
+
+  const numField = (key, label) => {
+    const inp = el("input", {
+      type: "number",
+      value: f[key],
+      onInput: (e) => { f[key] = Number(e.target.value || 0); refreshNet(); },
+    });
+    inputs[key] = inp;
+    return el("div", { class: "field" }, el("label", { text: label }), inp);
+  };
+
+  const notesInput = el("input", {
+    type: "text",
+    value: f.notes,
+    onInput: (e) => { f.notes = e.target.value; },
+  });
+  inputs.notes = notesInput;
+
+  renderSyncBanner(false);
 
   openModal(
     "Publish Monthly Payslip",
     [
+      syncBox,
       el(
         "div",
         { class: "form-grid" },
@@ -1047,7 +1203,12 @@ function openPublishPayslipModal(preselectedEmp = null) {
           el("label", { text: "Employee" }),
           el(
             "select",
-            { onChange: (e) => { f.empId = e.target.value; } },
+            {
+              onChange: (e) => {
+                f.empId = e.target.value;
+                renderSyncBanner(true);
+              },
+            },
             ...state.employees.map((u) =>
               el("option", { value: u.id, text: `${u.fullName} (${u.employeeCode})`, selected: u.id === f.empId })
             )
@@ -1057,7 +1218,14 @@ function openPublishPayslipModal(preselectedEmp = null) {
           "div",
           { class: "field" },
           el("label", { text: "Pay Month (YYYY-MM)" }),
-          el("input", { type: "text", value: f.periodKey, onInput: (e) => { f.periodKey = e.target.value; } })
+          el("input", {
+            type: "text",
+            value: f.periodKey,
+            onInput: (e) => {
+              f.periodKey = e.target.value.trim();
+              renderSyncBanner(/^\d{4}-\d{2}$/.test(f.periodKey));
+            },
+          })
         ),
         el(
           "div",
@@ -1074,13 +1242,13 @@ function openPublishPayslipModal(preselectedEmp = null) {
         numField("hra", "HRA (₹)"),
         numField("allowances", "Allowances (₹)"),
         numField("deductions", "Deductions (₹)"),
-        numField("daysPresent", "Days Present"),
-        numField("daysAbsent", "Days Absent"),
+        numField("daysPresent", "Paid Days (Present + Holidays)"),
+        numField("daysAbsent", "Absent Days"),
         el(
           "div",
           { class: "field form-span-2" },
-          el("label", { text: "Remarks (Optional)" }),
-          el("input", { type: "text", onInput: (e) => { f.notes = e.target.value; } })
+          el("label", { text: "Remarks (Includes Paid Holidays)" }),
+          notesInput
         )
       ),
       el("div", { class: "info-box", style: "margin-top:12px;display:flex;justify-content:space-between;" }, "Net Payable:", netDisplay),

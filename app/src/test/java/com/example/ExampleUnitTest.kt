@@ -1,8 +1,10 @@
 package com.example
 
+import com.example.data.AttendanceRecord
 import com.example.data.AttendanceStatus
 import com.example.data.CompanyConstants
 import com.example.data.DocumentCategory
+import com.example.data.Holiday
 import com.example.data.HolidayType
 import com.example.data.LeaveStatus
 import com.example.data.LeaveType
@@ -16,6 +18,7 @@ import com.example.data.WorkLocation
 import com.example.util.addOneCalendarMonth
 import com.example.util.calculateDistanceMeters
 import com.example.util.calculateHoursBetweenTimes
+import com.example.util.calculateMonthlyPayrollSync
 import com.example.util.daysBetweenDates
 import com.example.util.daysBetweenInclusive
 import com.example.util.evaluateGeofence
@@ -202,5 +205,47 @@ class ExampleUnitTest {
         assertEquals(30, CompanyConstants.LUNCH_BREAK_DURATION_MIN)
         assertEquals("1:30 PM", CompanyConstants.LUNCH_BREAK_TIME)
         assertTrue(CompanyConstants.REGULARISATION_CUTOFF_LABEL.contains("1:00 PM"))
+    }
+
+    @Test
+    fun monthlyPayrollSync_countsPaidHolidaysWithoutDoubleCountingMondays() {
+        // Dec 2026 has 31 days and 4 Mondays (7, 14, 21, 28) => 27 non-Monday days
+        val holidays = listOf(
+            Holiday(id = "h1", name = "Christmas", dateKey = "2026-12-25", type = "FESTIVAL"),       // Friday => paid holiday
+            Holiday(id = "h2", name = "Duplicate Xmas", dateKey = "2026-12-25", type = "COMPANY"),   // Same day => deduplicated
+            Holiday(id = "h3", name = "Monday Fest", dateKey = "2026-12-21", type = "FESTIVAL"),     // Monday => already weekly off
+            Holiday(id = "h4", name = "Optional Day", dateKey = "2026-12-24", type = "RESTRICTED")   // Optional => not deducted
+        )
+        // 5 late days in Dec 2026 => exceeds 4 late/month policy
+        val attendance = listOf(
+            AttendanceRecord(userId = "u1", dateKey = "2026-12-01", status = "LATE"),
+            AttendanceRecord(userId = "u1", dateKey = "2026-12-02", status = "LATE"),
+            AttendanceRecord(userId = "u1", dateKey = "2026-12-03", status = "LATE"),
+            AttendanceRecord(userId = "u1", dateKey = "2026-12-04", status = "LATE"),
+            AttendanceRecord(userId = "u1", dateKey = "2026-12-05", status = "LATE"),
+            AttendanceRecord(userId = "u1", dateKey = "2026-12-06", status = "PRESENT")
+        )
+        val summary = calculateMonthlyPayrollSync(
+            periodKey = "2026-12",
+            userId = "u1",
+            monthlySalary = 26000.0,
+            allHolidays = holidays,
+            allAttendance = attendance,
+            todayKey = "2026-12-08" // Elapsed non-Monday days through Dec 8: 1,2,3,4,5,6,8 = 7 (Dec 7 is Mon)
+        )!!
+        assertEquals(31, summary.totalDaysInMonth)
+        assertEquals(4, summary.mondayWeeklyOffs)
+        assertEquals(1, summary.paidHolidays.size)
+        assertEquals("Christmas", summary.paidHolidays.first().name)
+        assertEquals(1, summary.holidayOnMondayCount)
+        assertEquals(1, summary.restrictedHolidayCount)
+        assertEquals(26, summary.scheduledWorkingDays)
+        assertEquals(7, summary.elapsedWorkingDays)
+        assertEquals(6, summary.presentDays)
+        assertEquals(5, summary.lateDays)
+        assertTrue(summary.exceedsLateLimit)
+        assertEquals(1, summary.suggestedAbsentDays)
+        assertEquals(1000L, summary.suggestedLopDeduction) // 26000 * (1/26)
+        assertTrue(summary.holidayNoteText.contains("Christmas"))
     }
 }
