@@ -39,7 +39,7 @@ import {
   parseFirebaseSnippet,
   saveStoredFirebaseConfig,
   todayDateKey,
-} from "./config.js";
+} from "./config.js?v=20261227b";
 
 // --- Safe DOM helper (prevents XSS — never interpolates untrusted data into innerHTML) ---
 function el(tag, attrs = {}, ...children) {
@@ -1671,6 +1671,25 @@ function renderAnalytics() {
         el("span", { class: "card-subtitle", text: `${office.officeAddress} • ${Number(office.latitude).toFixed(6)}, ${Number(office.longitude).toFixed(6)} • ${office.enforceGeofence ? "Enforced" : "Paused"}` })
       ),
       el("button", { class: "btn btn-outline", text: "Edit Office Geofence", onClick: () => { state.activeSection = "geofence"; render(); } })
+    ),
+    el(
+      "div",
+      { class: "card", style: "display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap" },
+      el(
+        "div",
+        {},
+        el("h3", { style: "margin:0 0 4px;font-size:16px;color:#14213d", text: "Holidays & Official HR Policies" }),
+        el("span", {
+          class: "card-subtitle",
+          text: `${state.holidays.filter((h) => h.dateKey >= today).length} upcoming festival/company holidays • 1-month notice • Max 4 late/month • Tea & lunch breaks • Regularisation before 1:00 PM`,
+        })
+      ),
+      el(
+        "div",
+        { style: "display:flex;gap:10px;flex-wrap:wrap" },
+        el("button", { class: "btn btn-bronze", text: "Manage Holidays", onClick: () => { state.activeSection = "holidays"; render(); } }),
+        el("button", { class: "btn btn-outline", text: "View HR Policies", onClick: () => { state.activeSection = "policies"; render(); } })
+      )
     ),
   ];
 }
