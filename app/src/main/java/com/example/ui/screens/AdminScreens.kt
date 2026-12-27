@@ -87,6 +87,7 @@ import com.example.data.ResignationStatus
 import com.example.data.UserProfile
 import com.example.data.UserRole
 import com.example.ui.HrAnalyticsSummary
+import com.example.ui.components.AdminShareAppCard
 import com.example.ui.components.DepartmentDonutChart
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.KpiMetricCard
@@ -320,21 +321,26 @@ fun AdminAnalyticsScreen(
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
-                        onClick = onOpenHolidays,
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("admin_manage_holidays_button"),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Holidays ($upcomingHolidayCount)")
-                    }
-                    OutlinedButton(
                         onClick = onOpenHrPolicies,
                         modifier = Modifier.weight(1f).height(48.dp).testTag("admin_hr_policies_button"),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text("HR Policies")
                     }
+                    OutlinedButton(
+                        onClick = onOpenHolidays,
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("admin_manage_holidays_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Holidays ($upcomingHolidayCount)")
+                    }
                 }
             }
+        }
+
+        // Direct APK & Invite Link Sharing Card (Bluetooth, Quick Share, WhatsApp, etc.)
+        item {
+            AdminShareAppCard(onFeedback = onExportFeedback)
         }
     }
 }

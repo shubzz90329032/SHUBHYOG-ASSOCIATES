@@ -16,12 +16,14 @@ import com.example.data.ResignationStatus
 import com.example.data.UserRole
 import com.example.data.WorkLocation
 import com.example.util.addOneCalendarMonth
+import com.example.util.buildEmployeeInviteMessage
 import com.example.util.calculateDistanceMeters
 import com.example.util.calculateHoursBetweenTimes
 import com.example.util.calculateMonthlyPayrollSync
 import com.example.util.daysBetweenDates
 import com.example.util.daysBetweenInclusive
 import com.example.util.evaluateGeofence
+import com.example.util.formatApkSizeMb
 import com.example.util.formatDistance
 import com.example.util.formatFileSize
 import com.example.util.formatHours
@@ -30,6 +32,7 @@ import com.example.util.isValidDateKey
 import com.example.util.isWithinOfficialHours
 import com.example.util.normalizeDocumentMimeType
 import com.example.util.parseCoordinatesInput
+import com.example.util.sanitizeApkVersion
 import com.example.util.sanitizeDocumentFileName
 import com.example.util.splitBase64IntoChunks
 import com.example.util.workingDaysBetweenInclusive
@@ -247,5 +250,17 @@ class ExampleUnitTest {
         assertEquals(1, summary.suggestedAbsentDays)
         assertEquals(1000L, summary.suggestedLopDeduction) // 26000 * (1/26)
         assertTrue(summary.holidayNoteText.contains("Christmas"))
+    }
+
+    @Test
+    fun appShareHelpers_formatSizeSanitizeVersionAndBuildInviteMessage() {
+        assertEquals("APK", formatApkSizeMb(0L))
+        assertEquals("12.5 MB", formatApkSizeMb((12.5 * 1024 * 1024).toLong()))
+        assertEquals("1.0_beta_2", sanitizeApkVersion("1.0 beta/2"))
+        assertEquals("1.0", sanitizeApkVersion(""))
+        val msg = buildEmployeeInviteMessage("1.2")
+        assertTrue(msg.contains("Shubhyog HR"))
+        assertTrue(msg.contains("v1.2"))
+        assertTrue(msg.contains(CompanyConstants.SHARED_APP_URL))
     }
 }

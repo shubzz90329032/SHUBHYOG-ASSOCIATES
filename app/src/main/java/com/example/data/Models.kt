@@ -419,6 +419,7 @@ data class Holiday(
 
 object CompanyConstants {
     const val BOOTSTRAPPED_ADMIN_EMAIL = "admin.shubhyogassociates@gmail.com"
+    const val SHARED_APP_URL = "https://ais-pre-35bwerjqe4epxfie3wl6cp-302630505973.asia-northeast1.run.app"
     const val ADMIN_GROUP_RECIPIENT = "ADMIN_GROUP"
     const val ALL_EMPLOYEES_DOC_TARGET = "ALL_EMPLOYEES"
     const val MAX_DOCUMENT_BYTES = 4 * 1024 * 1024

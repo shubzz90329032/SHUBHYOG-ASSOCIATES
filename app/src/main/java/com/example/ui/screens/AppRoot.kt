@@ -803,6 +803,7 @@ private fun ScreenContentSwitch(
             onRequestAccountDeletion = { reason ->
                 viewModel.requestAccountDeletion(reason)
             },
+            onFeedback = { msg, err -> viewModel.showMessage(msg, err) },
             onSignOut = onSignOut,
             modifier = modifier
         )

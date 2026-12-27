@@ -28,4 +28,9 @@
     <string name="contact_hr_support">Contact HR &amp; Privacy Support</string>
     <string name="privacy_contact_email">admin.shubhyogassociates@gmail.com</string>
     <string name="privacy_last_updated">Effective Date: December 2026</string>
+    <string name="share_app_title">Share App with Employees</string>
+    <string name="share_app_apk_button">Share APK</string>
+    <string name="share_app_preparing">Preparing…</string>
+    <string name="share_app_link_button">Share Link</string>
+    <string name="share_app_hint">Works with Bluetooth, Quick Share, WhatsApp, Email &amp; Drive. Employees tap the APK to install (allow Install unknown apps if asked) and sign in with Google.</string>
 </resources>

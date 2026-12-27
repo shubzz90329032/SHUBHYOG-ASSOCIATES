@@ -75,6 +75,7 @@ import com.example.data.Holiday
 import com.example.data.OfficeLocationConfig
 import com.example.data.ResignationRequest
 import com.example.data.UserProfile
+import com.example.ui.components.AdminShareAppCard
 import com.example.ui.components.StatusChip
 import com.example.ui.components.StatusTone
 import com.example.ui.theme.BronzeLight
@@ -102,6 +103,7 @@ fun ProfileScreen(
     onWithdrawResignation: (String) -> Unit = {},
     onOpenPrivacyPolicy: () -> Unit,
     onRequestAccountDeletion: (String) -> Unit,
+    onFeedback: (String, Boolean) -> Unit = { _, _ -> },
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -353,6 +355,13 @@ fun ProfileScreen(
                         onClick = onOpenHrPolicies
                     )
                 }
+            }
+        }
+
+        // Admin-only Direct App Sharing Card
+        if (profile.hasAdminAccess) {
+            item {
+                AdminShareAppCard(onFeedback = onFeedback)
             }
         }
 
