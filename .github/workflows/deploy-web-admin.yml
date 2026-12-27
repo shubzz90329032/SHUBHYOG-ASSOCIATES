@@ -1,0 +1,57 @@
+name: Deploy Shubhyog HR Web Admin
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "web-admin/**"
+      - ".github/workflows/deploy-web-admin.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Inject optional Firebase web config secret
+        env:
+          FIREBASE_WEB_CONFIG_JSON: ${{ secrets.FIREBASE_WEB_CONFIG_JSON }}
+        run: |
+          if [ -n "$FIREBASE_WEB_CONFIG_JSON" ]; then
+            python3 -c '
+          import json, os
+          cfg = json.loads(os.environ["FIREBASE_WEB_CONFIG_JSON"])
+          with open("web-admin/runtime-config.js", "w") as f:
+              f.write("window.SHUBHYOG_FIREBASE_WEB_CONFIG = " + json.dumps(cfg) + ";\n")
+          print("Injected FIREBASE_WEB_CONFIG_JSON into web-admin/runtime-config.js")
+          '
+          else
+            echo "FIREBASE_WEB_CONFIG_JSON secret not set; portal will use browser setup screen."
+          fi
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload web-admin artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web-admin
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
