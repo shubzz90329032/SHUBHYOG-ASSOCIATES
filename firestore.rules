@@ -195,6 +195,27 @@ service cloud.firestore {
              isValidTimestampBound(data.updatedAt);
     }
 
+    function isValidEmployeeDocument(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 100 &&
+             data.category in ['SALARY_SLIP', 'OFFER_LETTER', 'APPOINTMENT_LETTER', 'ID_PROOF', 'POLICY', 'OTHER'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 150 &&
+             data.mimeType in ['application/pdf', 'image/jpeg', 'image/png'] &&
+             data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 4194304 &&
+             data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 10 &&
+             data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 128 &&
+             data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 100 &&
+             isValidOptionalString(data, 'notes', 300) &&
+             isValidTimestampBound(data.createdAt) &&
+             isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidDocumentChunk(data) {
+      return data.index is int && data.index >= 0 && data.index < 10 &&
+             data.data is string && data.data.size() >= 1 && data.data.size() <= 700000;
+    }
+
     // --- 1. ADMINS REGISTRY ---
     match /admins/{adminUid} {
       allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
@@ -472,6 +493,56 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isAdmin() && isValidId(payslipId);
+    }
+
+    // --- 5B. EMPLOYEE DOCUMENTS (Admin Upload/Delete, Owner or Company-Wide Read) ---
+    match /employee_documents/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) &&
+                    (isAdmin() ||
+                     existing().userId == request.auth.uid ||
+                     existing().userId == 'ALL_EMPLOYEES');
+      allow list: if isAdmin() ||
+                     (isSignedIn() &&
+                      (resource.data.userId == request.auth.uid ||
+                       resource.data.userId == 'ALL_EMPLOYEES'));
+
+      allow create: if isAdmin() &&
+                       isValidId(docId) &&
+                       isValidEmployeeDocument(incoming()) &&
+                       incoming().uploadedBy == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'employeeName', 'category', 'title', 'fileName',
+                         'mimeType', 'sizeBytes', 'chunkCount', 'uploadedBy',
+                         'uploadedByName', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'employeeName', 'category', 'title', 'fileName',
+                         'mimeType', 'sizeBytes', 'chunkCount', 'uploadedBy',
+                         'uploadedByName', 'notes', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(docId);
+
+      match /chunks/{chunkId} {
+        allow get: if isSignedIn() && isValidId(docId) && isValidId(chunkId) &&
+                      (isAdmin() ||
+                       (exists(/databases/$(database)/documents/employee_documents/$(docId)) &&
+                        (get(/databases/$(database)/documents/employee_documents/$(docId)).data.userId == request.auth.uid ||
+                         get(/databases/$(database)/documents/employee_documents/$(docId)).data.userId == 'ALL_EMPLOYEES')));
+        allow list: if isSignedIn() && isValidId(docId) &&
+                       (isAdmin() ||
+                        (exists(/databases/$(database)/documents/employee_documents/$(docId)) &&
+                         (get(/databases/$(database)/documents/employee_documents/$(docId)).data.userId == request.auth.uid ||
+                          get(/databases/$(database)/documents/employee_documents/$(docId)).data.userId == 'ALL_EMPLOYEES')));
+        allow create: if isAdmin() &&
+                         isValidId(docId) &&
+                         isValidId(chunkId) &&
+                         isValidDocumentChunk(incoming()) &&
+                         incoming().keys().hasAll(['index', 'data']) &&
+                         incoming().keys().hasOnly(['index', 'data']);
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(docId) && isValidId(chunkId);
+      }
     }
 
     // --- 6. REAL-TIME NOTIFICATIONS ---

@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.AttendanceStatus
+import com.example.data.DocumentCategory
 import com.example.data.LeaveStatus
 import com.example.data.LeaveType
 import com.example.data.NotificationCategory
@@ -14,9 +15,13 @@ import com.example.util.calculateHoursBetweenTimes
 import com.example.util.daysBetweenInclusive
 import com.example.util.evaluateGeofence
 import com.example.util.formatDistance
+import com.example.util.formatFileSize
 import com.example.util.formatHours
 import com.example.util.isWithinOfficialHours
+import com.example.util.normalizeDocumentMimeType
 import com.example.util.parseCoordinatesInput
+import com.example.util.sanitizeDocumentFileName
+import com.example.util.splitBase64IntoChunks
 import com.example.util.workingDaysBetweenInclusive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -129,5 +134,28 @@ class ExampleUnitTest {
         assertEquals(18.52043, queryUrl?.first ?: 0.0, 0.00001)
         assertNull(parseCoordinatesInput("0, 0"))
         assertNull(parseCoordinatesInput("just a street name"))
+    }
+
+    @Test
+    fun documentHelpers_validateMimeSanitizeNameFormatSizeAndChunk() {
+        assertEquals(DocumentCategory.SALARY_SLIP, DocumentCategory.safeParse("SALARY_SLIP"))
+        assertEquals(DocumentCategory.OTHER, DocumentCategory.safeParse("UNKNOWN"))
+
+        assertEquals("0 B", formatFileSize(0))
+        assertEquals("512 B", formatFileSize(512))
+        assertEquals("142 KB", formatFileSize(142 * 1024L))
+        assertEquals("2.0 MB", formatFileSize(2 * 1024L * 1024L))
+
+        assertEquals("Offer_Letter_Dec.pdf", sanitizeDocumentFileName("Offer Letter/Dec", "application/pdf"))
+        assertEquals("id_card.jpg", sanitizeDocumentFileName("id_card.jpg", "image/jpeg"))
+        assertEquals("policy_2026.png", sanitizeDocumentFileName("policy 2026.png", "image/png"))
+
+        assertEquals("application/pdf", normalizeDocumentMimeType("application/pdf", "a.pdf"))
+        assertEquals("image/jpeg", normalizeDocumentMimeType("image/jpg", "photo.jpg"))
+        assertEquals("image/png", normalizeDocumentMimeType(null, "scan.png"))
+        assertNull(normalizeDocumentMimeType("application/x-msdownload", "evil.exe"))
+
+        val chunks = splitBase64IntoChunks("ABCDEFGHIJ", chunkSize = 4)
+        assertEquals(listOf("ABCD", "EFGH", "IJ"), chunks)
     }
 }

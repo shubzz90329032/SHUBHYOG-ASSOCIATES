@@ -71,6 +71,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.AttendanceRecord
 import com.example.data.CompanyConstants
+import com.example.data.DocumentCategory
+import com.example.data.EmployeeDocument
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
 import com.example.data.OfficeLocationConfig
@@ -582,6 +584,7 @@ fun AdminTeamAndPayrollScreen(
     employees: List<UserProfile>,
     allAttendance: List<AttendanceRecord>,
     allPayslips: List<Payslip>,
+    allDocuments: List<EmployeeDocument> = emptyList(),
     isBusy: Boolean,
     onCreateEmployee: (
         fullName: String,
@@ -622,12 +625,18 @@ fun AdminTeamAndPayrollScreen(
     onDeletePreAddedEmployee: (UserProfile) -> Unit,
     onLinkPreAddedEmployee: (UserProfile, UserProfile) -> Unit,
     onPublishPayslip: (UserProfile, String, String, Double, Double, Double, Double, Long, Long, PaymentStatus, String, Payslip?) -> Unit,
+    onUploadDocument: (String, String, DocumentCategory, String, String, String, ByteArray, String) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onDeleteDocument: (EmployeeDocument) -> Unit = {},
+    onDownloadDocument: (EmployeeDocument) -> Unit = {},
+    onShareDocument: (EmployeeDocument) -> Unit = {},
     onExportFeedback: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showUploadDocDialog by remember { mutableStateOf(false) }
+    var deleteDocCandidate by remember { mutableStateOf<EmployeeDocument?>(null) }
     var editingEmployee by remember { mutableStateOf<UserProfile?>(null) }
     var deleteCandidate by remember { mutableStateOf<UserProfile?>(null) }
     var payslipTarget by remember { mutableStateOf<UserProfile?>(null) }
@@ -642,17 +651,23 @@ fun AdminTeamAndPayrollScreen(
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text("Roster (${employees.size})") }
+                text = { Text("Roster (${employees.size})", maxLines = 1) }
             )
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text("Attendance") }
+                text = { Text("Attendance", maxLines = 1) }
             )
             Tab(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
-                text = { Text("Payroll (${allPayslips.size})") }
+                text = { Text("Payroll (${allPayslips.size})", maxLines = 1) }
+            )
+            Tab(
+                selected = selectedTab == 3,
+                onClick = { selectedTab = 3 },
+                text = { Text("Docs (${allDocuments.size})", maxLines = 1) },
+                modifier = Modifier.testTag("admin_tab_documents")
             )
         }
 
@@ -731,7 +746,52 @@ fun AdminTeamAndPayrollScreen(
                 headerNote = "All issued payslips across Shubhyog Associates",
                 onExportFeedback = onExportFeedback
             )
+            3 -> DocumentsListContent(
+                documents = allDocuments,
+                title = "Employee Documents",
+                subtitle = "Upload salary slips, offer letters, appointment letters & policies",
+                isAdminView = true,
+                isBusy = isBusy,
+                onDownload = onDownloadDocument,
+                onShare = onShareDocument,
+                onUploadClick = { showUploadDocDialog = true },
+                onDeleteClick = { doc -> deleteDocCandidate = doc }
+            )
         }
+    }
+
+    if (showUploadDocDialog) {
+        UploadDocumentDialog(
+            employees = employees,
+            isBusy = isBusy,
+            onDismiss = { showUploadDocDialog = false },
+            onUpload = { targetUid, targetName, category, title, fileName, mimeType, bytes, notes ->
+                showUploadDocDialog = false
+                onUploadDocument(targetUid, targetName, category, title, fileName, mimeType, bytes, notes)
+            }
+        )
+    }
+
+    deleteDocCandidate?.let { doc ->
+        AlertDialog(
+            onDismissRequest = { deleteDocCandidate = null },
+            title = { Text("Delete Document?") },
+            text = { Text("Remove \"${doc.title}\" (${doc.employeeName}) permanently? Employees will no longer be able to download it.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        deleteDocCandidate = null
+                        onDeleteDocument(doc)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteDocCandidate = null }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showAddDialog) {

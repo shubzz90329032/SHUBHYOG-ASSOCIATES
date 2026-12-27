@@ -98,6 +98,20 @@ enum class NotificationCategory(val label: String) {
     }
 }
 
+enum class DocumentCategory(val label: String) {
+    SALARY_SLIP("Salary Slip"),
+    OFFER_LETTER("Offer Letter"),
+    APPOINTMENT_LETTER("Appointment Letter"),
+    ID_PROOF("ID / KYC Proof"),
+    POLICY("Company Policy"),
+    OTHER("Other Document");
+
+    companion object {
+        fun safeParse(raw: String?): DocumentCategory =
+            entries.firstOrNull { it.name == raw } ?: OTHER
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
@@ -305,9 +319,37 @@ data class OfficeLocationConfig(
     }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class EmployeeDocument(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val employeeName: String = "",
+    val category: String = "OTHER",
+    val title: String = "",
+    val fileName: String = "",
+    val mimeType: String = "application/pdf",
+    val sizeBytes: Long = 0L,
+    val chunkCount: Long = 1L,
+    val uploadedBy: String = "",
+    val uploadedByName: String = "",
+    val notes: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val parsedCategory: DocumentCategory get() = DocumentCategory.safeParse(category)
+
+    @get:Exclude
+    val isCompanyWide: Boolean get() = userId == CompanyConstants.ALL_EMPLOYEES_DOC_TARGET
+}
+
 object CompanyConstants {
     const val BOOTSTRAPPED_ADMIN_EMAIL = "admin.shubhyogassociates@gmail.com"
     const val ADMIN_GROUP_RECIPIENT = "ADMIN_GROUP"
+    const val ALL_EMPLOYEES_DOC_TARGET = "ALL_EMPLOYEES"
+    const val MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
+    const val DOCUMENT_CHUNK_CHARS = 600_000
     const val OFFICE_GEOFENCE_DOC_ID = "office_location"
     const val DEFAULT_OFFICE_NAME = "Shubhyog Associates Head Office"
     const val DEFAULT_OFFICE_ADDRESS = "JQ52+GQ Pimpri-Chinchwad, Maharashtra"

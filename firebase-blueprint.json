@@ -171,6 +171,27 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
       },
       "required": ["officeName", "officeAddress", "latitude", "longitude", "radiusMeters", "enforceGeofence", "updatedBy", "updatedAt"]
+    },
+    "EmployeeDocument": {
+      "title": "EmployeeDocument",
+      "description": "HR-uploaded employee documents (salary slips, offer letters, appointment letters, ID proofs, policies) with chunked Base64 content.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Target employee UID or 'ALL_EMPLOYEES' for company-wide documents." },
+        "employeeName": { "type": "string", "description": "Recipient employee display name or 'All Employees'." },
+        "category": { "type": "string", "enum": ["SALARY_SLIP", "OFFER_LETTER", "APPOINTMENT_LETTER", "ID_PROOF", "POLICY", "OTHER"] },
+        "title": { "type": "string", "description": "Human-readable document title." },
+        "fileName": { "type": "string", "description": "Sanitized original filename." },
+        "mimeType": { "type": "string", "enum": ["application/pdf", "image/jpeg", "image/png"] },
+        "sizeBytes": { "type": "integer", "description": "Original file size in bytes (max 4 MB)." },
+        "chunkCount": { "type": "integer", "description": "Number of Base64 chunks stored under chunks subcollection." },
+        "uploadedBy": { "type": "string", "description": "Uploader HR Admin UID." },
+        "uploadedByName": { "type": "string", "description": "Uploader display name." },
+        "notes": { "type": "string", "description": "Optional notes for the employee." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "employeeName", "category", "title", "fileName", "mimeType", "sizeBytes", "chunkCount", "uploadedBy", "uploadedByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -201,6 +222,10 @@
     "/payslips/{payslipId}": {
       "schema": { "$ref": "#/entities/Payslip" },
       "description": "Monthly salary slips issued by HR Admin."
+    },
+    "/employee_documents/{docId}": {
+      "schema": { "$ref": "#/entities/EmployeeDocument" },
+      "description": "HR-uploaded documents with chunked binary payload in chunks subcollection."
     },
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },

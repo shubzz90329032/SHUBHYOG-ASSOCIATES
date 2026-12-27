@@ -59,7 +59,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -67,6 +69,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AttendanceRecord
 import com.example.data.AttendanceStatus
 import com.example.data.CompanyConstants
+import com.example.data.EmployeeDocument
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
 import com.example.data.LeaveType
@@ -1424,10 +1428,16 @@ fun PayslipsScreen(
     modifier: Modifier = Modifier,
     title: String = "My Payslips",
     headerNote: String = "Official Shubhyog Associates monthly salary slips",
+    documents: List<EmployeeDocument> = emptyList(),
+    showDocumentsTab: Boolean = false,
+    isBusy: Boolean = false,
+    onDownloadDocument: (EmployeeDocument) -> Unit = {},
+    onShareDocument: (EmployeeDocument) -> Unit = {},
     onExportFeedback: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     var selectedPayslip by remember { mutableStateOf<Payslip?>(null) }
+    var activeSubTab by remember { mutableIntStateOf(0) }
 
     fun triggerPdfExport(slip: Payslip) {
         val result = exportAndSharePayslipPdf(context, slip)
@@ -1438,29 +1448,60 @@ fun PayslipsScreen(
         }
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            SectionHeader(title = title, subtitle = headerNote)
-        }
-        if (payslips.isEmpty()) {
-            item {
-                EmptyStatePanel(
-                    icon = Icons.Outlined.ReceiptLong,
-                    title = "No payslips published yet",
-                    message = "Once HR publishes your monthly salary slip, you can preview the breakdown and download a branded PDF here."
+    Column(modifier = modifier.fillMaxSize()) {
+        if (showDocumentsTab) {
+            SecondaryTabRow(selectedTabIndex = activeSubTab) {
+                Tab(
+                    selected = activeSubTab == 0,
+                    onClick = { activeSubTab = 0 },
+                    text = { Text("Payslips (${payslips.size})") },
+                    modifier = Modifier.testTag("employee_tab_payslips")
+                )
+                Tab(
+                    selected = activeSubTab == 1,
+                    onClick = { activeSubTab = 1 },
+                    text = { Text("Documents (${documents.size})") },
+                    modifier = Modifier.testTag("employee_tab_documents")
                 )
             }
+        }
+
+        if (showDocumentsTab && activeSubTab == 1) {
+            DocumentsListContent(
+                documents = documents,
+                title = "My Documents",
+                subtitle = "Salary slips, offer letters, appointment letters & company policies",
+                isAdminView = false,
+                isBusy = isBusy,
+                onDownload = onDownloadDocument,
+                onShare = onShareDocument
+            )
         } else {
-            items(payslips, key = { it.id.ifBlank { it.periodKey } }) { slip ->
-                PayslipCard(
-                    payslip = slip,
-                    onClick = { selectedPayslip = slip },
-                    onDownload = { triggerPdfExport(slip) }
-                )
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    SectionHeader(title = title, subtitle = headerNote)
+                }
+                if (payslips.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            icon = Icons.Outlined.ReceiptLong,
+                            title = "No payslips published yet",
+                            message = "Once HR publishes your monthly salary slip, you can preview the breakdown and download a branded PDF here."
+                        )
+                    }
+                } else {
+                    items(payslips, key = { it.id.ifBlank { it.periodKey } }) { slip ->
+                        PayslipCard(
+                            payslip = slip,
+                            onClick = { selectedPayslip = slip },
+                            onDownload = { triggerPdfExport(slip) }
+                        )
+                    }
+                }
             }
         }
     }

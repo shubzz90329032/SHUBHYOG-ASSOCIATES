@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppNotification
 import com.example.data.AttendanceRecord
 import com.example.data.CompanyConstants
+import com.example.data.DocumentCategory
+import com.example.data.EmployeeDocument
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
 import com.example.data.LeaveType
@@ -158,6 +160,10 @@ class ShubhyogViewModel(
         repository.observeMyPayslips(currentUserId)
             .toUiState("Failed to load payslips")
 
+    val myDocumentsState: StateFlow<UiState<List<EmployeeDocument>>> =
+        repository.observeMyDocuments(currentUserId)
+            .toUiState("Failed to load documents")
+
     val notificationsState: StateFlow<UiState<List<AppNotification>>> =
         isAdminFlow
             .flatMapLatest { isAdmin ->
@@ -211,6 +217,13 @@ class ShubhyogViewModel(
                 if (isAdmin) repository.observeAllPayslips(currentUserId) else flowOf(emptyList())
             }
             .toUiState("Failed to load payroll records")
+
+    val allDocumentsState: StateFlow<UiState<List<EmployeeDocument>>> =
+        isAdminFlow
+            .flatMapLatest { isAdmin ->
+                if (isAdmin) repository.observeAllDocuments(currentUserId) else flowOf(emptyList())
+            }
+            .toUiState("Failed to load uploaded documents")
 
     fun computeAnalytics(
         employees: List<UserProfile>,
@@ -540,6 +553,51 @@ class ShubhyogViewModel(
                 adminProfile = admin,
                 existingPayslip = existingPayslip
             )
+        }
+    }
+
+    fun uploadEmployeeDocument(
+        targetUserId: String,
+        targetEmployeeName: String,
+        category: DocumentCategory,
+        title: String,
+        fileName: String,
+        mimeType: String,
+        rawBytes: ByteArray,
+        notes: String
+    ) {
+        val admin = currentProfile.value ?: return
+        runAction("Uploaded \"$title\" for $targetEmployeeName") {
+            repository.uploadEmployeeDocument(
+                targetUserId = targetUserId,
+                targetEmployeeName = targetEmployeeName,
+                category = category,
+                title = title,
+                fileName = fileName,
+                mimeType = mimeType,
+                rawBytes = rawBytes,
+                notes = notes,
+                adminProfile = admin
+            )
+        }
+    }
+
+    fun deleteEmployeeDocument(doc: EmployeeDocument) {
+        runAction("Deleted \"${doc.title}\"") {
+            repository.deleteEmployeeDocument(doc)
+        }
+    }
+
+    fun downloadEmployeeDocument(doc: EmployeeDocument, onReady: (ByteArray) -> Unit) {
+        viewModelScope.launch {
+            _busy.value = true
+            val result = repository.downloadDocumentBytes(doc.id)
+            _busy.value = false
+            result.onSuccess { bytes ->
+                onReady(bytes)
+            }.onFailure { e ->
+                _feedback.emit(FeedbackEvent.Error(friendlyErrorMessage(e, "Failed to download document")))
+            }
         }
     }
 

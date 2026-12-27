@@ -12,6 +12,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   getFirestore,
   onSnapshot,
   serverTimestamp,
@@ -111,9 +112,85 @@ const state = {
   leaves: [],
   regularisations: [],
   payslips: [],
+  documents: [],
+  filterDocCategory: "ALL",
   officeConfig: null,
   unsubs: [],
 };
+
+const DOC_CATEGORIES = [
+  { id: "SALARY_SLIP", label: "Salary Slip" },
+  { id: "OFFER_LETTER", label: "Offer Letter" },
+  { id: "APPOINTMENT_LETTER", label: "Appointment Letter" },
+  { id: "ID_PROOF", label: "ID / KYC Proof" },
+  { id: "POLICY", label: "Company Policy" },
+  { id: "OTHER", label: "Other Document" },
+];
+const MAX_DOC_BYTES = 4 * 1024 * 1024;
+const DOC_CHUNK_CHARS = 600000;
+const ALLOWED_DOC_MIMES = new Set(["application/pdf", "image/jpeg", "image/png"]);
+const ALL_EMPLOYEES_TARGET = "ALL_EMPLOYEES";
+
+function docCategoryLabel(id) {
+  return DOC_CATEGORIES.find((c) => c.id === id)?.label || "Other Document";
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n <= 0) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.floor(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function normalizeDocMime(file) {
+  const raw = String(file?.type || "").toLowerCase();
+  if (raw === "application/pdf") return "application/pdf";
+  if (raw === "image/jpeg" || raw === "image/jpg") return "image/jpeg";
+  if (raw === "image/png") return "image/png";
+  const ext = String(file?.name || "").split(".").pop()?.toLowerCase() || "";
+  if (ext === "pdf") return "application/pdf";
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  if (ext === "png") return "image/png";
+  return null;
+}
+
+function sanitizeDocName(raw, mimeType) {
+  const extFallback = mimeType === "application/pdf" ? ".pdf" : mimeType === "image/png" ? ".png" : ".jpg";
+  const cleaned = String(raw || "document")
+    .trim()
+    .replace(/[^a-zA-Z0-9._\- ]/g, "_")
+    .replace(/\s+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[_.]+|[_.]+$/g, "") || `document${extFallback}`;
+  const lower = cleaned.toLowerCase();
+  const validExt =
+    (mimeType === "application/pdf" && lower.endsWith(".pdf")) ||
+    (mimeType === "image/jpeg" && (lower.endsWith(".jpg") || lower.endsWith(".jpeg"))) ||
+    (mimeType === "image/png" && lower.endsWith(".png"));
+  const withExt = validExt ? cleaned : `${cleaned}${extFallback}`;
+  return withExt.length <= 150 ? withExt : `${withExt.slice(0, 150 - extFallback.length)}${extFallback}`;
+}
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode.apply(null, slice);
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8Array(base64) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
 
 function clearListeners() {
   state.unsubs.forEach((fn) => {
@@ -254,6 +331,9 @@ function startAdminListeners() {
   });
   listen("payslips", (rows) => {
     state.payslips = rows.sort((a, b) => String(b.periodKey || "").localeCompare(String(a.periodKey || "")));
+  });
+  listen("employee_documents", (rows) => {
+    state.documents = rows.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
   });
 
   const officeUnsub = onSnapshot(
@@ -993,6 +1073,227 @@ function openPayslipPrintModal(slip) {
   );
 }
 
+async function uploadEmployeeDocument(f) {
+  const title = String(f.title || "").trim().slice(0, 120);
+  if (!title) {
+    toast("Please enter a document title.", "error");
+    return;
+  }
+  const file = f.file;
+  if (!file) {
+    toast("Please choose a PDF, JPG, or PNG file.", "error");
+    return;
+  }
+  const mimeType = normalizeDocMime(file);
+  if (!mimeType || !ALLOWED_DOC_MIMES.has(mimeType)) {
+    toast("Only PDF, JPG, and PNG files are allowed.", "error");
+    return;
+  }
+  if (file.size <= 0 || file.size > MAX_DOC_BYTES) {
+    toast(`File must be between 1 byte and 4 MB (selected: ${formatBytes(file.size)}).`, "error");
+    return;
+  }
+
+  const targetUserId = f.targetUserId || ALL_EMPLOYEES_TARGET;
+  const targetEmp = state.employees.find((e) => (e.userId || e.id) === targetUserId);
+  const targetName =
+    targetUserId === ALL_EMPLOYEES_TARGET
+      ? "All Employees"
+      : String(targetEmp?.fullName || targetEmp?.email || "Employee").slice(0, 100);
+  const fileName = sanitizeDocName(file.name, mimeType);
+
+  try {
+    toast("Uploading document…", "info");
+    const buffer = await file.arrayBuffer();
+    const base64 = arrayBufferToBase64(buffer);
+    const chunks = [];
+    for (let i = 0; i < base64.length; i += DOC_CHUNK_CHARS) {
+      chunks.push(base64.slice(i, i + DOC_CHUNK_CHARS));
+    }
+    if (chunks.length < 1 || chunks.length > 10) {
+      toast("File exceeds supported chunk limit.", "error");
+      return;
+    }
+
+    const docRef = doc(collection(state.db, "employee_documents"));
+    const payload = {
+      userId: targetUserId,
+      employeeName: targetName,
+      category: f.category || "SALARY_SLIP",
+      title,
+      fileName,
+      mimeType,
+      sizeBytes: file.size,
+      chunkCount: chunks.length,
+      uploadedBy: state.user.uid,
+      uploadedByName: String(state.profile?.fullName || "HR Admin").slice(0, 100),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    const cleanNotes = String(f.notes || "").trim().slice(0, 300);
+    if (cleanNotes) payload.notes = cleanNotes;
+
+    await setDoc(docRef, payload);
+
+    for (let i = 0; i < chunks.length; i++) {
+      await setDoc(doc(state.db, "employee_documents", docRef.id, "chunks", `chunk_${i}`), {
+        index: i,
+        data: chunks[i],
+      });
+    }
+
+    if (targetUserId !== ALL_EMPLOYEES_TARGET && !String(targetUserId).startsWith("pre_")) {
+      const catLabel = docCategoryLabel(payload.category);
+      await notifyUser(
+        targetUserId,
+        `New Document: ${catLabel}`,
+        `"${title}" has been uploaded and is ready to download in your app.`,
+        payload.category === "SALARY_SLIP" ? "PAYSLIP" : "SYSTEM"
+      );
+    }
+
+    closeModal();
+    toast(`Uploaded "${title}" for ${targetName}`, "success");
+  } catch (err) {
+    toast(`Upload failed: ${err?.message || "Unknown error"}`, "error");
+  }
+}
+
+async function downloadEmployeeDocument(item) {
+  try {
+    toast(`Preparing "${item.title}"…`, "info");
+    const snap = await getDocs(collection(state.db, "employee_documents", item.id, "chunks"));
+    const parts = snap.docs
+      .map((d) => ({ index: Number(d.data().index), data: String(d.data().data || "") }))
+      .filter((p) => Number.isFinite(p.index) && p.data.length > 0)
+      .sort((a, b) => a.index - b.index);
+    if (!parts.length) {
+      toast("Document content is unavailable.", "error");
+      return;
+    }
+    const bytes = base64ToUint8Array(parts.map((p) => p.data).join(""));
+    const blob = new Blob([bytes], { type: item.mimeType || "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = sanitizeDocName(item.fileName || item.title, item.mimeType || "application/pdf");
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast(`Downloaded "${item.title}"`, "success");
+  } catch (err) {
+    toast(`Download failed: ${err?.message || "Unknown error"}`, "error");
+  }
+}
+
+async function deleteEmployeeDocument(item) {
+  if (!window.confirm(`Permanently delete "${item.title}" (${item.employeeName})? Employees will no longer be able to download it.`)) {
+    return;
+  }
+  try {
+    const snap = await getDocs(collection(state.db, "employee_documents", item.id, "chunks"));
+    const batch = writeBatch(state.db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    batch.delete(doc(state.db, "employee_documents", item.id));
+    await batch.commit();
+    toast(`Deleted "${item.title}"`, "success");
+  } catch (err) {
+    toast(`Delete failed: ${err?.message || "Unknown error"}`, "error");
+  }
+}
+
+function openUploadDocumentModal() {
+  const f = {
+    targetUserId: ALL_EMPLOYEES_TARGET,
+    category: "SALARY_SLIP",
+    title: "",
+    notes: "",
+    file: null,
+  };
+  const titleInput = el("input", {
+    type: "text",
+    placeholder: "e.g., Dec 2026 Salary Slip or Offer Letter",
+    onInput: (e) => { f.title = e.target.value; },
+  });
+  const fileMeta = el("span", {
+    class: "field-hint",
+    text: "Accepted formats: PDF, JPG, or PNG • Maximum size: 4 MB",
+  });
+
+  openModal(
+    "Upload Employee Document",
+    [
+      el(
+        "div",
+        { class: "form-grid" },
+        el(
+          "div",
+          { class: "field form-span-2" },
+          el("label", { text: "Recipient" }),
+          el(
+            "select",
+            { onChange: (e) => { f.targetUserId = e.target.value; } },
+            el("option", { value: ALL_EMPLOYEES_TARGET, text: "All Employees (Company-Wide)" }),
+            ...state.employees.map((emp) => {
+              const uid = emp.userId || emp.id;
+              return el("option", { value: uid, text: `${emp.fullName || emp.email} (${emp.employeeCode || "Staff"})` });
+            })
+          )
+        ),
+        el(
+          "div",
+          { class: "field form-span-2" },
+          el("label", { text: "Document Type" }),
+          el(
+            "select",
+            { onChange: (e) => { f.category = e.target.value; } },
+            ...DOC_CATEGORIES.map((c) => el("option", { value: c.id, text: c.label, selected: c.id === f.category }))
+          )
+        ),
+        el("div", { class: "field form-span-2" }, el("label", { text: "Document Title *" }), titleInput),
+        el(
+          "div",
+          { class: "field form-span-2" },
+          el("label", { text: "Notes (Optional)" }),
+          el("input", {
+            type: "text",
+            placeholder: "Brief note shown to the employee",
+            onInput: (e) => { f.notes = e.target.value; },
+          })
+        ),
+        el(
+          "div",
+          { class: "field form-span-2" },
+          el("label", { text: "Select File *" }),
+          el("input", {
+            type: "file",
+            accept: "application/pdf,image/jpeg,image/png",
+            onChange: (e) => {
+              const file = e.target.files?.[0] || null;
+              f.file = file;
+              if (!file) {
+                fileMeta.textContent = "Accepted formats: PDF, JPG, or PNG • Maximum size: 4 MB";
+                return;
+              }
+              fileMeta.textContent = `Selected: ${file.name} (${formatBytes(file.size)})`;
+              if (!f.title.trim()) {
+                f.title = file.name.replace(/\.[^.]+$/, "").replace(/_/g, " ").trim().slice(0, 120);
+                titleInput.value = f.title;
+              }
+            },
+          }),
+          fileMeta
+        )
+      ),
+    ],
+    [
+      el("button", { class: "btn btn-outline", text: "Cancel", onClick: closeModal }),
+      el("button", { class: "btn btn-bronze", text: "Upload Document", onClick: () => uploadEmployeeDocument(f) }),
+    ]
+  );
+}
+
 function openDecisionModal(type, req, decision) {
   let comment = "";
   openModal(
@@ -1514,6 +1815,104 @@ function renderPayroll() {
   ];
 }
 
+function renderDocuments() {
+  const filtered = state.filterDocCategory === "ALL"
+    ? state.documents
+    : state.documents.filter((d) => d.category === state.filterDocCategory);
+
+  return [
+    el(
+      "div",
+      { class: "card" },
+      el(
+        "div",
+        { class: "card-header" },
+        el(
+          "div",
+          {},
+          el("h3", { text: `Employee Documents (${filtered.length})` }),
+          el("span", { class: "card-subtitle", text: "Upload salary slips, offer letters, appointment letters, ID proofs, or policies (PDF / JPG / PNG, max 4 MB)." })
+        ),
+        el("button", { class: "btn btn-bronze btn-sm", text: "+ Upload Document", onClick: openUploadDocumentModal })
+      ),
+      el(
+        "div",
+        { class: "toolbar" },
+        el(
+          "select",
+          {
+            style: "max-width:260px",
+            onChange: (e) => { state.filterDocCategory = e.target.value; render(); },
+          },
+          el("option", { value: "ALL", text: `All Categories (${state.documents.length})`, selected: state.filterDocCategory === "ALL" }),
+          ...DOC_CATEGORIES.map((c) => {
+            const count = state.documents.filter((d) => d.category === c.id).length;
+            return el("option", { value: c.id, text: `${c.label} (${count})`, selected: state.filterDocCategory === c.id });
+          })
+        )
+      ),
+      filtered.length
+        ? el(
+            "div",
+            { class: "table-wrap" },
+            el(
+              "table",
+              {},
+              el(
+                "thead",
+                {},
+                el(
+                  "tr",
+                  {},
+                  el("th", { text: "Document" }),
+                  el("th", { text: "Category" }),
+                  el("th", { text: "Recipient" }),
+                  el("th", { text: "Size" }),
+                  el("th", { text: "Actions" })
+                )
+              ),
+              el(
+                "tbody",
+                {},
+                ...filtered.map((item) =>
+                  el(
+                    "tr",
+                    {},
+                    el(
+                      "td",
+                      {},
+                      el("strong", { text: item.title }),
+                      el("div", { class: "request-meta", text: item.fileName }),
+                      item.notes ? el("div", { class: "request-meta", text: item.notes }) : null
+                    ),
+                    el("td", {}, statusChip(docCategoryLabel(item.category), item.category === "SALARY_SLIP" ? "emerald" : "slate")),
+                    el("td", {}, item.userId === ALL_EMPLOYEES_TARGET ? statusChip("All Employees", "amber") : el("span", { text: item.employeeName || "Employee" })),
+                    el("td", { text: formatBytes(item.sizeBytes) }),
+                    el(
+                      "td",
+                      {},
+                      el(
+                        "div",
+                        { class: "btn-row" },
+                        el("button", { class: "btn btn-outline btn-sm", text: "Download", onClick: () => downloadEmployeeDocument(item) }),
+                        el("button", { class: "btn btn-danger btn-sm", text: "Delete", onClick: () => deleteEmployeeDocument(item) })
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        : el(
+            "div",
+            { class: "empty-state" },
+            el("h4", { text: "No documents uploaded yet" }),
+            el("p", { text: "Click + Upload Document to share salary slips, offer letters, or policies with your team." })
+          )
+    ),
+  ];
+}
+
 function renderGeofence() {
   const cfg = currentOfficeConfig();
   const f = {
@@ -1626,6 +2025,7 @@ function render() {
     { id: "attendance", label: "Attendance Logs" },
     { id: "team", label: "Team Directory" },
     { id: "payroll", label: "Payroll & Slips" },
+    { id: "documents", label: "Documents", badge: 0 },
     { id: "geofence", label: "Office 200 m Circle" },
   ];
 
@@ -1635,6 +2035,7 @@ function render() {
     attendance: ["Attendance Logs", "Complete company check-in history with GPS distance verification"],
     team: ["Team Directory", "Add employees, edit salaries, assign reporting managers, or link signed-in accounts"],
     payroll: ["Payroll & Payslips", "Publish monthly salary slips and print official PDFs"],
+    documents: ["Employee Documents", "Upload salary slips, offer letters, appointment letters & policies for staff download"],
     geofence: ["Office Geofence", "Configure the exact pin and 200 m attendance circle"],
   };
 
@@ -1644,6 +2045,7 @@ function render() {
   else if (state.activeSection === "attendance") bodyNodes = renderAttendance();
   else if (state.activeSection === "team") bodyNodes = renderTeam();
   else if (state.activeSection === "payroll") bodyNodes = renderPayroll();
+  else if (state.activeSection === "documents") bodyNodes = renderDocuments();
   else if (state.activeSection === "geofence") bodyNodes = renderGeofence();
 
   root.appendChild(

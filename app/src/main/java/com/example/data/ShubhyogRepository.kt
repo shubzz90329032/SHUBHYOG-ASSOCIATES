@@ -2,11 +2,15 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.util.ALLOWED_DOCUMENT_MIME_TYPES
 import com.example.util.DeviceLocationFix
 import com.example.util.calculateHoursBetweenTimes
+import com.example.util.decodeDocumentChunksToBytes
+import com.example.util.encodeDocumentBytesToChunks
 import com.example.util.evaluateGeofence
 import com.example.util.isWithinOfficialHours
 import com.example.util.parseDisplayTimeToDate
+import com.example.util.sanitizeDocumentFileName
 import com.example.util.todayDateKey
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -1444,6 +1448,169 @@ class ShubhyogRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- EMPLOYEE DOCUMENTS (Chunked Base64 in Firestore, zero Storage billing required) ---
+
+    fun observeMyDocuments(userId: String): Flow<List<EmployeeDocument>> = flow {
+        val path = "employee_documents"
+        emitAll(
+            db.collection("employee_documents")
+                .whereIn("userId", listOf(userId, CompanyConstants.ALL_EMPLOYEES_DOC_TARGET))
+                .snapshots()
+                .map { snapshot ->
+                    updateSyncMetadata(snapshot.metadata.hasPendingWrites(), snapshot.metadata.isFromCache)
+                    snapshot.toObjects(EmployeeDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(userId, OperationType.LIST, path)
+        )
+    }
+
+    fun observeAllDocuments(adminUid: String): Flow<List<EmployeeDocument>> = flow {
+        val path = "employee_documents"
+        emitAll(
+            db.collection("employee_documents")
+                .snapshots()
+                .map { snapshot ->
+                    updateSyncMetadata(snapshot.metadata.hasPendingWrites(), snapshot.metadata.isFromCache)
+                    snapshot.toObjects(EmployeeDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(adminUid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun uploadEmployeeDocument(
+        targetUserId: String,
+        targetEmployeeName: String,
+        category: DocumentCategory,
+        title: String,
+        fileName: String,
+        mimeType: String,
+        rawBytes: ByteArray,
+        notes: String?,
+        adminProfile: UserProfile
+    ): Result<Unit> {
+        val path = "employee_documents"
+        return try {
+            val adminUid = requireUserId()
+            val cleanUserId = targetUserId.trim().take(128)
+            require(cleanUserId.isNotEmpty()) { "Please select an employee or All Employees." }
+            val cleanTitle = title.trim().take(120)
+            require(cleanTitle.isNotEmpty()) { "Document title is required." }
+            require(mimeType in ALLOWED_DOCUMENT_MIME_TYPES) { "Only PDF, JPG, and PNG files are allowed." }
+            require(rawBytes.isNotEmpty() && rawBytes.size <= CompanyConstants.MAX_DOCUMENT_BYTES) {
+                "File must be between 1 byte and 4 MB."
+            }
+
+            val cleanFileName = sanitizeDocumentFileName(fileName, mimeType)
+            val chunks = encodeDocumentBytesToChunks(rawBytes)
+            require(chunks.size in 1..10) { "File exceeds maximum supported chunk count." }
+
+            val docRef = db.collection("employee_documents").document()
+            val cleanRecipientName = targetEmployeeName.trim().ifBlank {
+                if (cleanUserId == CompanyConstants.ALL_EMPLOYEES_DOC_TARGET) "All Employees" else "Employee"
+            }.take(100)
+            val cleanNotes = notes?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
+
+            val metadataPayload = mutableMapOf<String, Any?>(
+                "userId" to cleanUserId,
+                "employeeName" to cleanRecipientName,
+                "category" to category.name,
+                "title" to cleanTitle,
+                "fileName" to cleanFileName,
+                "mimeType" to mimeType,
+                "sizeBytes" to rawBytes.size.toLong(),
+                "chunkCount" to chunks.size.toLong(),
+                "uploadedBy" to adminUid,
+                "uploadedByName" to adminProfile.fullName.ifBlank { "HR Admin" }.take(100),
+                "notes" to cleanNotes,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            docRef.set(metadataPayload).await()
+
+            chunks.forEachIndexed { idx, chunkData ->
+                docRef.collection("chunks").document("chunk_$idx").set(
+                    mapOf(
+                        "index" to idx.toLong(),
+                        "data" to chunkData
+                    )
+                ).await()
+            }
+
+            if (cleanUserId != CompanyConstants.ALL_EMPLOYEES_DOC_TARGET && !cleanUserId.startsWith("pre_")) {
+                val notifCategory = if (category == DocumentCategory.SALARY_SLIP) "PAYSLIP" else "SYSTEM"
+                db.collection("notifications").document().set(
+                    mapOf(
+                        "recipientUid" to cleanUserId,
+                        "targetRole" to "USER",
+                        "senderName" to adminProfile.fullName.ifBlank { "HR Admin" }.take(100),
+                        "title" to "New Document: ${category.label}",
+                        "message" to "\"$cleanTitle\" has been uploaded and is ready to download in your app.".take(500),
+                        "category" to notifCategory,
+                        "readState" to "UNREAD",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun downloadDocumentBytes(docId: String): Result<ByteArray> {
+        val path = "employee_documents/$docId/chunks"
+        return try {
+            requireUserId()
+            require(docId.isNotBlank()) { "Invalid document ID." }
+            val snap = db.collection("employee_documents")
+                .document(docId)
+                .collection("chunks")
+                .get()
+                .await()
+            val chunks = snap.documents.mapNotNull { chunkDoc ->
+                val idx = chunkDoc.getLong("index")?.toInt()
+                val data = chunkDoc.getString("data")
+                if (idx != null && !data.isNullOrEmpty()) idx to data else null
+            }
+            if (chunks.isEmpty()) {
+                return Result.failure(IllegalStateException("File content is still syncing or unavailable."))
+            }
+            Result.success(decodeDocumentChunksToBytes(chunks))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteEmployeeDocument(doc: EmployeeDocument): Result<Unit> {
+        val path = "employee_documents/${doc.id}"
+        return try {
+            requireUserId()
+            require(doc.id.isNotBlank()) { "Invalid document ID." }
+            val docRef = db.collection("employee_documents").document(doc.id)
+            val chunksSnap = docRef.collection("chunks").get().await()
+            val batch = db.batch()
+            chunksSnap.documents.forEach { batch.delete(it.reference) }
+            batch.delete(docRef)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

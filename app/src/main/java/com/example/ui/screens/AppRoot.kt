@@ -79,6 +79,7 @@ import com.example.R
 import com.example.data.AppNotification
 import com.example.data.AttendanceRecord
 import com.example.data.CompanyConstants
+import com.example.data.EmployeeDocument
 import com.example.data.LeaveRequest
 import com.example.data.LeaveStatus
 import com.example.data.OfficeLocationConfig
@@ -88,6 +89,8 @@ import com.example.data.RegularisationStatus
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.signOutUser
+import com.example.util.saveAndOpenEmployeeDocument
+import com.example.util.shareEmployeeDocumentFile
 import com.example.util.todayDateKey
 import com.example.ui.FeedbackEvent
 import com.example.ui.ShubhyogViewModel
@@ -129,6 +132,7 @@ fun AppRoot(
     val managedRegularisationsState by viewModel.managedRegularisationsState.collectAsStateWithLifecycle()
     val myLeavesState by viewModel.myLeaveRequestsState.collectAsStateWithLifecycle()
     val myPayslipsState by viewModel.myPayslipsState.collectAsStateWithLifecycle()
+    val myDocumentsState by viewModel.myDocumentsState.collectAsStateWithLifecycle()
     val notificationsState by viewModel.notificationsState.collectAsStateWithLifecycle()
 
     val allEmployeesState by viewModel.allEmployeesState.collectAsStateWithLifecycle()
@@ -136,6 +140,7 @@ fun AppRoot(
     val allRegularisationsState by viewModel.allRegularisationsState.collectAsStateWithLifecycle()
     val allLeavesState by viewModel.allLeaveRequestsState.collectAsStateWithLifecycle()
     val allPayslipsState by viewModel.allPayslipsState.collectAsStateWithLifecycle()
+    val allDocumentsState by viewModel.allDocumentsState.collectAsStateWithLifecycle()
 
     val notifications = (notificationsState as? UiState.Success)?.data.orEmpty()
     val unreadCount = notifications.count { it.unread }
@@ -167,12 +172,14 @@ fun AppRoot(
     val managedRegularisations = (managedRegularisationsState as? UiState.Success)?.data.orEmpty()
     val myLeaves = (myLeavesState as? UiState.Success)?.data.orEmpty()
     val myPayslips = (myPayslipsState as? UiState.Success)?.data.orEmpty()
+    val myDocuments = (myDocumentsState as? UiState.Success)?.data.orEmpty()
 
     val employees = (allEmployeesState as? UiState.Success)?.data.orEmpty()
     val allAttendance = (allAttendanceState as? UiState.Success)?.data.orEmpty()
     val allRegularisations = (allRegularisationsState as? UiState.Success)?.data.orEmpty()
     val allLeaves = (allLeavesState as? UiState.Success)?.data.orEmpty()
     val allPayslips = (allPayslipsState as? UiState.Success)?.data.orEmpty()
+    val allDocuments = (allDocumentsState as? UiState.Success)?.data.orEmpty()
 
     val isAdmin = profile?.hasAdminAccess == true
     val pendingApprovalCount = allLeaves.count { it.parsedStatus == LeaveStatus.PENDING } +
@@ -189,7 +196,7 @@ fun AppRoot(
             NavDestination("home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
             NavDestination("attendance", "Attendance", Icons.Filled.Schedule, Icons.Outlined.Schedule, pendingManagedRegCount),
             NavDestination("leaves", "Time Off", Icons.Filled.EventAvailable, Icons.Outlined.EventAvailable),
-            NavDestination("payslips", "Payslips", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
+            NavDestination("payslips", "Docs", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
             NavDestination("profile", "Profile", Icons.Filled.Person, Icons.Outlined.Person)
         )
     }
@@ -437,11 +444,13 @@ fun AppRoot(
                                 managedRegularisations = managedRegularisations,
                                 myLeaves = myLeaves,
                                 myPayslips = myPayslips,
+                                myDocuments = myDocuments,
                                 employees = employees,
                                 allAttendance = allAttendance,
                                 allRegularisations = allRegularisations,
                                 allLeaves = allLeaves,
                                 allPayslips = allPayslips,
+                                allDocuments = allDocuments,
                                 hasPendingDeletionRequest = hasPendingDeletionRequest,
                                 adminPersonalSubTab = adminPersonalSubTab,
                                 onAdminPersonalSubTabChange = { adminPersonalSubTab = it },
@@ -509,11 +518,13 @@ private fun ScreenContentSwitch(
     managedRegularisations: List<RegularisationRequest>,
     myLeaves: List<LeaveRequest>,
     myPayslips: List<Payslip>,
+    myDocuments: List<EmployeeDocument>,
     employees: List<UserProfile>,
     allAttendance: List<AttendanceRecord>,
     allRegularisations: List<RegularisationRequest>,
     allLeaves: List<LeaveRequest>,
     allPayslips: List<Payslip>,
+    allDocuments: List<EmployeeDocument>,
     hasPendingDeletionRequest: Boolean,
     adminPersonalSubTab: Int,
     onAdminPersonalSubTabChange: (Int) -> Unit,
@@ -525,6 +536,21 @@ private fun ScreenContentSwitch(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val handleDownloadDoc: (EmployeeDocument) -> Unit = { doc ->
+        viewModel.downloadEmployeeDocument(doc) { bytes ->
+            saveAndOpenEmployeeDocument(context, doc, bytes)
+                .onSuccess { viewModel.showMessage("Opened \"${doc.title}\"") }
+                .onFailure { e -> viewModel.showMessage(e.localizedMessage ?: "Could not open file", true) }
+        }
+    }
+    val handleShareDoc: (EmployeeDocument) -> Unit = { doc ->
+        viewModel.downloadEmployeeDocument(doc) { bytes ->
+            shareEmployeeDocumentFile(context, doc, bytes)
+                .onSuccess { viewModel.showMessage("Ready to save or share \"${doc.title}\"") }
+                .onFailure { e -> viewModel.showMessage(e.localizedMessage ?: "Could not share file", true) }
+        }
+    }
     when (currentTabId) {
         "analytics" -> {
             val summary = remember(employees, allAttendance, allLeaves) {
@@ -564,6 +590,7 @@ private fun ScreenContentSwitch(
                 employees = employees,
                 allAttendance = allAttendance,
                 allPayslips = allPayslips,
+                allDocuments = allDocuments,
                 isBusy = isBusy,
                 onCreateEmployee = { fullName, email, code, role, dept, desig, phone, addr, emg, joinDate, sal, ann, sick, status, mgrId, mgrName ->
                     viewModel.adminCreateEmployee(fullName, email, code, role, dept, desig, phone, addr, emg, joinDate, sal, ann, sick, status, mgrId, mgrName)
@@ -580,6 +607,12 @@ private fun ScreenContentSwitch(
                 onPublishPayslip = { emp, monthLabel, key, basic, hra, allow, ded, pres, abs, status, notes, existingSlip ->
                     viewModel.publishPayslip(emp, monthLabel, key, basic, hra, allow, ded, pres, abs, status, notes, existingSlip)
                 },
+                onUploadDocument = { targetUid, targetName, category, title, fileName, mimeType, bytes, notes ->
+                    viewModel.uploadEmployeeDocument(targetUid, targetName, category, title, fileName, mimeType, bytes, notes)
+                },
+                onDeleteDocument = { doc -> viewModel.deleteEmployeeDocument(doc) },
+                onDownloadDocument = handleDownloadDoc,
+                onShareDocument = handleShareDoc,
                 onExportFeedback = { msg, err -> viewModel.showMessage(msg, err) },
                 modifier = modifier
             )
@@ -590,7 +623,7 @@ private fun ScreenContentSwitch(
                     Tab(selected = adminPersonalSubTab == 0, onClick = { onAdminPersonalSubTabChange(0) }, text = { Text("Clock In") })
                     Tab(selected = adminPersonalSubTab == 1, onClick = { onAdminPersonalSubTabChange(1) }, text = { Text("Logs") })
                     Tab(selected = adminPersonalSubTab == 2, onClick = { onAdminPersonalSubTabChange(2) }, text = { Text("Leaves") })
-                    Tab(selected = adminPersonalSubTab == 3, onClick = { onAdminPersonalSubTabChange(3) }, text = { Text("Payslips") })
+                    Tab(selected = adminPersonalSubTab == 3, onClick = { onAdminPersonalSubTabChange(3) }, text = { Text("Docs") })
                 }
                 when (adminPersonalSubTab) {
                     0 -> EmployeeHomeScreen(
@@ -629,6 +662,11 @@ private fun ScreenContentSwitch(
                     )
                     3 -> PayslipsScreen(
                         payslips = myPayslips,
+                        documents = myDocuments,
+                        showDocumentsTab = true,
+                        isBusy = isBusy,
+                        onDownloadDocument = handleDownloadDoc,
+                        onShareDocument = handleShareDoc,
                         onExportFeedback = { msg, err -> viewModel.showMessage(msg, err) }
                     )
                 }
@@ -673,6 +711,11 @@ private fun ScreenContentSwitch(
         )
         "payslips" -> PayslipsScreen(
             payslips = myPayslips,
+            documents = myDocuments,
+            showDocumentsTab = true,
+            isBusy = isBusy,
+            onDownloadDocument = handleDownloadDoc,
+            onShareDocument = handleShareDoc,
             onExportFeedback = { msg, err -> viewModel.showMessage(msg, err) },
             modifier = modifier
         )

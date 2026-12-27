@@ -470,3 +470,74 @@ test("Office geofence settings RBAC and optional attendance GPS coordinates", as
   }));
 });
 
+test("Employee documents RBAC, company-wide sharing, chunks, and MIME/size validation", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@shubhyog.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@shubhyog.com", email_verified: true }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  const validDoc = (overrides = {}) => ({
+    userId: ALICE_UID,
+    employeeName: "Alice Sharma",
+    category: "OFFER_LETTER",
+    title: "Offer Letter 2026",
+    fileName: "offer_letter.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 12000,
+    chunkCount: 1,
+    uploadedBy: ADMIN_UID,
+    uploadedByName: "Shubhyog Admin",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  });
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection("employee_documents").get());
+
+  // Employee cannot upload documents
+  await assertFails(aliceDb.collection("employee_documents").doc("doc_emp").set(validDoc({ uploadedBy: ALICE_UID })));
+
+  // Reject disallowed MIME type and oversized file
+  await assertFails(adminDb.collection("employee_documents").doc("doc_exe").set(validDoc({ mimeType: "application/x-msdownload", fileName: "bad.exe" })));
+  await assertFails(adminDb.collection("employee_documents").doc("doc_big").set(validDoc({ sizeBytes: 5 * 1024 * 1024 })));
+
+  // Admin uploads personal document for Alice + chunk_0
+  await assertSucceeds(adminDb.collection("employee_documents").doc("doc_alice").set(validDoc()));
+  await assertSucceeds(adminDb.collection("employee_documents").doc("doc_alice").collection("chunks").doc("chunk_0").set({
+    index: 0,
+    data: "JVBERi0xLjQK",
+  }));
+
+  // Admin uploads company-wide policy + chunk_0
+  await assertSucceeds(adminDb.collection("employee_documents").doc("doc_all").set(validDoc({
+    userId: "ALL_EMPLOYEES",
+    employeeName: "All Employees",
+    category: "POLICY",
+    title: "HR Handbook 2026",
+  })));
+  await assertSucceeds(adminDb.collection("employee_documents").doc("doc_all").collection("chunks").doc("chunk_0").set({
+    index: 0,
+    data: "JVBERi0xLjQK",
+  }));
+
+  // Alice can read & list own + ALL_EMPLOYEES docs and chunks
+  await assertSucceeds(aliceDb.collection("employee_documents").doc("doc_alice").get());
+  await assertSucceeds(aliceDb.collection("employee_documents").doc("doc_alice").collection("chunks").get());
+  await assertSucceeds(aliceDb.collection("employee_documents").where("userId", "in", [ALICE_UID, "ALL_EMPLOYEES"]).get());
+
+  // Bob cannot read Alice's personal doc or its chunks, but CAN read ALL_EMPLOYEES doc
+  await assertFails(bobDb.collection("employee_documents").doc("doc_alice").get());
+  await assertFails(bobDb.collection("employee_documents").doc("doc_alice").collection("chunks").get());
+  await assertSucceeds(bobDb.collection("employee_documents").doc("doc_all").get());
+  await assertSucceeds(bobDb.collection("employee_documents").doc("doc_all").collection("chunks").get());
+
+  // Immutable update denied, employee delete denied, admin delete succeeds
+  await assertFails(adminDb.collection("employee_documents").doc("doc_alice").update({ title: "Tampered", updatedAt: now }));
+  await assertFails(aliceDb.collection("employee_documents").doc("doc_alice").delete());
+  await assertSucceeds(adminDb.collection("employee_documents").doc("doc_alice").collection("chunks").doc("chunk_0").delete());
+  await assertSucceeds(adminDb.collection("employee_documents").doc("doc_alice").delete());
+});
+
+
